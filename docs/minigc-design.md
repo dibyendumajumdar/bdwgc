@@ -1,0 +1,277 @@
+# minigc: A Single-Threaded, On-Demand Conservative Mark-Sweep GC Extracted from bdwgc
+
+Status: proposal accepted — Phase A complete (verified on Linux/x86_64)
+Author: Dibyendu Majumdar (with Claude)
+Date: 2026-07-16
+
+## 1. Goal
+
+Produce a minimal garbage collector derived from bdwgc with exactly this
+behavior:
+
+- Conservative mark-and-sweep only. No incremental, generational, or
+  concurrent collection.
+- Single-threaded. The collector assumes all execution happens on one
+  thread; there is no stop-the-world machinery because there is nothing
+  to stop.
+- Collection happens only on demand, i.e. when the user explicitly calls
+  the collect function. Allocation never triggers a collection; the heap
+  simply grows.
+- Retained functionality: on collection, the GC scans machine registers,
+  the main thread's stack, static data segments, and all live heap
+  objects for anything that looks like a pointer, then reclaims all heap
+  memory not reachable from those roots.
+- Finalization (`GC_register_finalizer`, disappearing links) is retained,
+  since a language runtime may sit on top.
+
+Target platforms: Linux/x86_64, Windows/x64 (MSVC and MinGW), and
+macOS/arm64 + x86_64.
+
+## 2. Background: what is in the tree today
+
+Upstream bdwgc is ~35k lines of C across ~30 source files. More than half
+of it serves features outside our goal:
+
+- Threading and world-stopping (~9k lines): `pthread_support.c`,
+  `pthread_stop_world.c`, `pthread_start.c`, `win32_threads.c`,
+  `darwin_stop_world.c`, `thread_local_alloc.c`, `specific.c`,
+  `gc_dlopen.c`.
+- Incremental/generational collection: virtual-dirty-bit (VDB)
+  implementations threaded through `os_dep.c`, `alloc.c`, and `mark.c`.
+- Optional subsystems: typed allocation (`typd_mlc.c`), gcj support
+  (`gcj_mlc.c`), debug allocator (`dbg_mlc.c`), back-pointer graphs
+  (`backgraph.c`), checksums (`checksums.c`), disclaim callbacks
+  (`fnlz_mlc.c`).
+- Portability to dozens of platforms: the bulk of `os_dep.c` (6.3k lines)
+  and `gcconfig.h` (~5k lines).
+
+The core single-threaded conservative mark-sweep collector is roughly 13
+files. The code is already fully preprocessor-gated so that building
+without `GC_THREADS` and with incremental collection disabled yields
+precisely the collector we want — dead code remains in the sources but
+not in the binary. This fact drives the two-phase plan.
+
+## 3. File disposition
+
+### Keep (core collector)
+
+| File | Role |
+|---|---|
+| `alloc.c` | Collection driver: `GC_gcollect`, `GC_try_to_collect_inner`, heap expansion policy (`GC_collect_or_expand`) |
+| `mark.c` | The marker: mark stack, `GC_mark_from`, conservative word scanning |
+| `mark_rts.c` | Root set management: static roots, `GC_push_roots`, stack push |
+| `reclaim.c` | The sweep: walks heap blocks, rebuilds free lists from unmarked objects |
+| `allchblk.c` | Heap-block (hblk) level allocator |
+| `new_hblk.c` | Builds object free lists inside fresh heap blocks |
+| `headers.c` | Block header lookup — the "is this word a plausible object pointer?" test at the heart of conservative marking |
+| `blacklst.c` | Blacklisting of false-pointer targets to reduce accidental retention |
+| `malloc.c`, `mallocx.c` | Allocation entry points (`GC_malloc`, `GC_malloc_atomic`, `GC_realloc`, ...) |
+| `misc.c` | `GC_init`, public API glue, environment handling (shrinks a great deal after extraction) |
+| `mach_dep.c` | Spills callee-saved registers to the stack (via `setjmp`/builtins) before stack scanning |
+| `os_dep.c` | OS memory acquisition (mmap/VirtualAlloc), stack-bottom discovery, static data segment discovery |
+| `finalize.c` | Finalizers and disappearing links (kept per requirements) |
+| `dyn_load.c` | Registers data segments of dynamic libraries as roots; needed on Windows/macOS setups where the main image is registered this way |
+| `ptr_chck.c` | Optional pointer validity checks (`GC_is_visible`, ...); small, kept for now |
+
+### Drop
+
+| File(s) | Reason |
+|---|---|
+| `pthread_support.c`, `pthread_stop_world.c`, `pthread_start.c`, `win32_threads.c`, `darwin_stop_world.c` | Thread registration and stop-the-world |
+| `thread_local_alloc.c`, `specific.c`, `gc_dlopen.c` | Thread-local free lists, TLS, dlopen interception |
+| `typd_mlc.c`, `gcj_mlc.c` | Typed/gcj allocation |
+| `dbg_mlc.c`, `backgraph.c`, `checksums.c` | Debug allocator and diagnostics |
+| `fnlz_mlc.c` | Disclaim-based finalization variant (plain `finalize.c` suffices) |
+| `cord/`, `extra/`, `tools/` | Unrelated extras |
+
+## 4. Phase A — configuration-only baseline (no source edits)
+
+Build a static library from the "keep" list above, compiled with:
+
+- `GC_THREADS` **not** defined — locks become no-ops, stack scanning
+  reduces to the single main stack (`GC_stackbottom` down to the current
+  stack pointer), marking is single-threaded.
+- `-DGC_DISABLE_INCREMENTAL` — removes incremental/generational
+  collection and all VDB paths.
+- `-DNO_DEBUGGING`, `-DDONT_USE_ATEXIT` — trims diagnostics and exit-time
+  behavior.
+
+Deliverables:
+
+1. `minigc/CMakeLists.txt` — builds `libminigc_baseline` from the
+   upstream sources in the parent directory, for all three target
+   platforms.
+2. `minigc/gc_ondemand.c` + `minigc/gc_ondemand.h` — a thin wrapper
+   establishing on-demand-only semantics (see §6): `mgc_init()` calls
+   `GC_INIT()` then `GC_disable()`; `mgc_collect()` wraps
+   `GC_enable(); GC_gcollect(); GC_disable();`.
+3. Test targets: upstream `tests/gctest.c` built single-threaded, plus
+   `minigc/tests/ondemand_test.c` which allocates garbage, verifies the
+   heap does not shrink until `mgc_collect()` is called, and verifies
+   memory is reclaimed after (via `GC_get_free_bytes` /
+   `GC_get_heap_size`).
+
+Phase A produces a *verified behavioral baseline*: the exact collector we
+want, built from unmodified upstream sources. Everything in Phase B is
+checked against it.
+
+## 5. Phase B — physical extraction into `minigc/src`
+
+A pruned, readable source tree (target: ~8–12k lines) produced by
+mechanical transformation of the Phase A file set, validated by the Phase
+A tests.
+
+Steps:
+
+1. **Copy** the Phase A sources plus required headers: public
+   `include/gc/gc.h`, `gc_config_macros.h`, `gc_version.h`, `gc_mark.h`;
+   private `gc_priv.h`, `gc_pmark.h`, `gc_hdrs.h`, `gc_locks.h`,
+   `gc_alloc_ptrs.h`, `gcconfig.h`.
+2. **`unifdef` pass** with a fixed macro assignment.
+   Forced off: `THREADS`, `GC_PTHREADS`, `GC_WIN32_THREADS`,
+   `PARALLEL_MARK`, `THREAD_LOCAL_ALLOC`, all VDB variants
+   (`MPROTECT_VDB`, `PROC_VDB`, `SOFT_VDB`, `GWW_VDB`, `MANUAL_VDB`),
+   `GC_GCJ_SUPPORT`, `ENABLE_DISCLAIM`, `KEEP_BACK_PTRS`,
+   `MAKE_BACK_GRAPH`, `CHECKSUMS`, `DBG_HDRS_ALL`.
+   Forced on: `GC_DISABLE_INCREMENTAL`, `NO_DEBUGGING`.
+   Left alone: platform selectors, `GC_ASSERTIONS`, tuning macros.
+3. **Rewrite `gcconfig.h` by hand** to cover exactly the three target
+   platforms (a few hundred lines instead of ~5000). Trim `os_dep.c` to
+   the mmap, VirtualAlloc, and Darwin paths.
+4. **Simplify support headers**: `gc_locks.h` reduces to empty macros;
+   remove leftover thread plumbing from `misc.c` and `gc_priv.h`.
+5. **Hard-code on-demand semantics** (§6): patch `GC_collect_or_expand`
+   to always expand, make `GC_gcollect` collect unconditionally, and
+   drop the wrapper's enable/disable dance.
+6. **Verify**: build `gctest` and `ondemand_test` against `minigc` on
+   all three platforms; diff observable behavior (heap size trajectories,
+   reclamation, finalizer runs) against the Phase A baseline.
+
+## 6. On-demand-only collection semantics
+
+Upstream triggers a collection from the allocator when heap-growth
+heuristics fire. Two mechanisms give us "collect only when asked":
+
+- **Phase A (no source edits):** keep `GC_dont_gc` set via
+  `GC_disable()`. All allocation-triggered collection paths check
+  `GC_dont_gc` and fall through to heap expansion. Because
+  `GC_try_to_collect_inner` *also* refuses to run while `GC_dont_gc` is
+  set, an explicit collection must temporarily re-enable:
+  `GC_enable(); GC_gcollect(); GC_disable();` — encapsulated in
+  `mgc_collect()`.
+- **Phase B (~10 lines of source change):** `GC_collect_or_expand`
+  always expands; `GC_gcollect` runs unconditionally. No flag juggling.
+
+## 7. What is unchanged conceptually
+
+The collection algorithm survives intact: on `mgc_collect()`, callee-saved
+registers are spilled to the stack (`mach_dep.c`), the stack from
+`GC_stackbottom` to the current stack pointer, all registered static data
+segments, and (transitively) all marked heap objects are scanned word by
+word; each word that maps to a valid heap block header and object offset
+(`headers.c`) marks that object; the sweep (`reclaim.c`) then returns
+every unmarked object to the free lists. Interior pointers are honored
+per `GC_all_interior_pointers` (default on).
+
+## 8. Phase C — arena contexts (explicit parameter threading)
+
+Replace the collector's global state with an explicit arena (context)
+object, so that every allocation belongs to an arena and multiple
+independent GC heaps can coexist in one process (e.g. one per VM
+instance):
+
+```c
+mgc_arena *mgc_arena_create(const mgc_arena_options *opts);
+void      *mgc_alloc(mgc_arena *a, size_t size);
+void      *mgc_alloc_atomic(mgc_arena *a, size_t size);
+int        mgc_collect(mgc_arena *a);
+void       mgc_arena_destroy(mgc_arena *a);
+```
+
+Phase C applies only to the Phase B tree. It is impossible under
+Phase A's no-source-edit rule, and doing it before B would mean editing
+35k lines instead of ~10k.
+
+### 8.1 Chosen style: explicit parameter threading
+
+Every internal function gains a `mgc_arena *` first parameter. No hidden
+"current arena" global. This is the larger of the two options considered
+(the alternative — a current-arena pointer swapped at API entry — was
+rejected in favor of honest signatures and full reentrancy), estimated at
+1–2 weeks of mostly mechanical work across all ~17 files of the Phase B
+tree.
+
+### 8.2 What makes this tractable
+
+Most mutable collector state already lives in one global struct,
+`GC_arrays` (`_GC_arrays` in `gc_priv.h`): heap section list, object free
+lists, block free lists, mark stack, static roots, byte counters. All
+accesses go through macros (`GC_heapsize` -> `GC_arrays._heapsize`, ...),
+so redefining those macros to `a->_heapsize` converts hundreds of sites
+mechanically once the parameter exists in scope.
+
+The remaining work is sweeping the scattered file-level globals into the
+arena struct. Known stragglers to audit: `GC_gc_no`, `GC_dont_gc`,
+`GC_stackbottom`, `GC_obj_kinds[]` / `GC_n_kinds`, the header top index
+and header cache (`gc_hdrs.h`), finalizer and disappearing-link hash
+tables (static in `finalize.c`), blacklists (`blacklst.c`), mark-state
+variables in `mark.c`, and allocation tuning knobs (`GC_free_space_divisor`,
+`GC_all_interior_pointers`, ...). Immutable/process-wide values (page
+size, detected platform properties) may remain global.
+
+### 8.3 Semantic decisions
+
+- **Cross-arena pointers are forbidden.** Collecting arena A scans only
+  registers, the stack, A's registered roots, and A's own heap. A pointer
+  from an object in arena A to an object in arena B is invisible when B
+  is collected and B's object will be reclaimed. This matches the
+  one-arena-per-VM-instance model. (Address-to-header lookup is
+  per-arena, so words pointing into other arenas' heaps are simply
+  ignored, exactly like non-pointers.)
+- **Roots are per-arena.** Each arena scans registers + stack + its own
+  explicitly registered static roots. Automatic registration of the main
+  program's data segments becomes opt-in at `mgc_arena_create` time,
+  since scanning shared globals from several arenas would effectively
+  create cross-arena roots.
+- **`mgc_arena_destroy` frees everything without a collection**: each
+  arena owns its heap-section list, so destruction walks it and returns
+  all memory to the OS. Finalizers of surviving objects are either run or
+  dropped per an option in `mgc_arena_options`.
+- Single-threaded rule unchanged: all arenas are used from the one
+  thread; two arenas never collect concurrently.
+
+### 8.4 Steps
+
+1. Define `struct mgc_arena` in the Phase B tree, embedding `GC_arrays`
+   plus the audited stragglers (§8.2); `mgc_arena_create` performs what
+   `GC_init` did, per instance.
+2. Thread `mgc_arena *` through all internal functions, file by file, in
+   dependency order (`headers.c`, `allchblk.c`, `new_hblk.c` ->
+   `malloc.c`/`mallocx.c` -> `mark.c`, `mark_rts.c`, `reclaim.c`,
+   `alloc.c` -> `finalize.c`, `misc.c`), keeping the tree compiling at
+   each step by temporarily passing a file-local `&the_arena`.
+3. Remove the temporary single instance; convert the public API.
+4. Verify: Phase B test suite ported to one arena (behavior must match
+   the Phase B baseline), plus new tests — two arenas with interleaved
+   allocation, collection of one not disturbing the other, destroy
+   releasing all memory (RSS/heap accounting), forbidden cross-arena
+   pointer demonstrably unsupported (documented, not asserted).
+
+## 9. Risks and notes
+
+- `os_dep.c`/`gcconfig.h` remain the hairiest part of Phase B even for
+  three platforms; the Phase A baseline exists precisely so regressions
+  are detectable.
+- `dyn_load.c` is retained; if the embedding application never stores GC
+  pointers in shared-library globals it can later be dropped on
+  Linux/macOS (Windows still wants it for main-image root registration).
+- Alignment assumption: pointers are word-aligned in scanned memory
+  (bdwgc default; unaligned pointers are missed by design).
+- Blacklisting (`blacklst.c`) is kept: it is small and materially reduces
+  false retention in a conservative collector.
+- `gctest` exercises typed/gcj/debug allocation only behind ifdefs, so it
+  remains usable as the single-threaded acceptance test in both phases.
+- Phase C: the header cache and top-index are hot paths in the marker;
+  moving them into the arena adds one indirection — measure with the
+  Phase B tests before/after. Interior-pointer and alignment behavior are
+  unaffected by arenas.
