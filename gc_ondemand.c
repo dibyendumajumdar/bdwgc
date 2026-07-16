@@ -11,7 +11,8 @@ mgc_init(void)
   GC_INIT();
   GC_set_finalize_on_demand(1); /* finalizers run only from mgc_collect */
   /* GC_disable() sets GC_dont_gc: every allocation-triggered collection
-     point falls through to heap expansion instead. */
+     point falls through to heap expansion instead.  Automatic collection
+     stays available to programs that do not disable it. */
   GC_disable();
 }
 
@@ -30,11 +31,16 @@ mgc_alloc_atomic(size_t size)
 int
 mgc_collect(void)
 {
-  /* GC_gcollect refuses to run while collection is disabled, so re-enable
-     around the explicit collection (Phase B hard-codes this instead). */
+#ifdef MINIGC_EXTRACTED
+  /* The extracted tree lets GC_gcollect run despite GC_dont_gc. */
+  GC_gcollect();
+#else
+  /* Phase A (unmodified bdwgc): GC_gcollect refuses to run while
+     collection is disabled, so re-enable around it. */
   GC_enable();
   GC_gcollect();
   GC_disable();
+#endif
   return GC_invoke_finalizers();
 }
 

@@ -1,0 +1,136 @@
+/* minigc Phase B platform pruning (design doc section 5, step 3).
+ * Targets kept: Linux/x86_64, Windows/x64 (MSVC+MinGW), macOS arm64+x86_64.
+ * Everything else is forced off. Internal selector names (LINUX, DARWIN,
+ * MSWIN32, X86_64, AARCH64) and the compiler macros that select them
+ * (__linux__, __APPLE__, _WIN32, __x86_64__, __aarch64__, _M_X64...) are
+ * deliberately NOT listed, so they stay conditional.
+ */
+
+/* non-target architectures: internal names */
+#undef M68K
+#undef VAX
+#undef MIPS
+#undef SPARC
+#undef IA64
+#undef POWERPC
+#undef S370
+#undef S390
+#undef SH
+#undef SH4
+#undef HP_PA
+#undef CRIS
+#undef ARM32
+#undef TILEPRO
+#undef TILEGX
+#undef RISCV
+#undef LOONGARCH
+#undef E2K
+#undef ALPHA
+#undef M88K
+#undef NIOS2
+#undef OR1K
+#undef HEXAGON
+#undef I386
+
+/* non-target architectures: compiler macros */
+#undef __i386__
+#undef i386
+#undef _M_IX86
+#undef __m68k__
+#undef __mips__
+#undef _mips
+#undef mips
+#undef __sparc__
+#undef sparc
+#undef __ia64__
+#undef _IA64
+#undef __powerpc__
+#undef __powerpc64__
+#undef __ppc__
+#undef __ppc64__
+#undef __PPC__
+#undef __PPC64__
+#undef _POWER
+#undef _M_PPC
+#undef __s390__
+#undef __s390x__
+#undef __sh__
+#undef __SH4__
+#undef __hppa__
+#undef __HPPA
+#undef __arm__
+#undef __arm
+#undef arm
+#undef _ARM_
+#undef _M_ARM
+#undef _M_ARM64
+#undef __thumb__
+#undef __riscv
+#undef __loongarch__
+#undef __e2k__
+#undef __alpha__
+#undef __alpha
+#undef __CRIS__
+#undef __tile__
+#undef __tilegx__
+#undef __hexagon__
+#undef __nios2__
+#undef __or1k__
+#undef __CHERI_PURE_CAPABILITY__
+
+/* non-target operating systems: internal names */
+#undef FREEBSD
+#undef NETBSD
+#undef OPENBSD
+#undef SOLARIS
+#undef HPUX
+#undef IRIX5
+#undef OSF1
+#undef HAIKU
+#undef AIX
+#undef HURD
+#undef QNX
+#undef CYGWIN32
+#undef EMSCRIPTEN
+#undef WASI
+#undef DGUX
+#undef SEQUENT
+#undef SCO
+#undef SCO_ELF
+#undef HOST_ANDROID
+#undef HOST_TIZEN
+#undef SERENITY
+#undef DJGPP
+#undef MSDOS
+#undef KOS
+#undef ECOS
+#undef NOSYS
+
+/* non-target operating systems: compiler macros */
+#undef __FreeBSD__
+#undef __FreeBSD_kernel__
+#undef __NetBSD__
+#undef __OpenBSD__
+#undef __DragonFly__
+#undef __sun
+#undef sun
+#undef __hpux
+#undef __sgi
+#undef sgi
+#undef __osf__
+#undef __osf
+#undef _AIX
+#undef __HAIKU__
+#undef __QNX__
+#undef __QNXNTO__
+#undef __GNU__
+#undef __CYGWIN__
+#undef __CYGWIN32__
+#undef __EMSCRIPTEN__
+#undef __wasi__
+#undef __ANDROID__
+#undef __native_client__
+#undef __BEOS__
+#undef __DJGPP__
+#undef __serenity__
+#undef _WIN32_WCE
