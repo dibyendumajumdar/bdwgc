@@ -1,6 +1,7 @@
 # minigc: A Single-Threaded, On-Demand Conservative Mark-Sweep GC Extracted from bdwgc
 
-Status: proposal accepted — Phase A complete (verified on Linux/x86_64)
+Status: Phases A and B complete (verified on Linux/x86_64; Windows/macOS
+builds pending)
 Author: Dibyendu Majumdar (with Claude)
 Date: 2026-07-16
 
@@ -115,37 +116,52 @@ Phase A produces a *verified behavioral baseline*: the exact collector we
 want, built from unmodified upstream sources. Everything in Phase B is
 checked against it.
 
-## 5. Phase B — physical extraction into `minigc/src`
+## 5. Phase B — physical extraction into `minigc/src` (as executed)
 
-A pruned, readable source tree (target: ~8–12k lines) produced by
-mechanical transformation of the Phase A file set, validated by the Phase
-A tests.
+A pruned source tree produced by mechanical transformation of the Phase A
+file set, validated against the Phase A tests. Result: 15.7k lines of C
+in `minigc/src` (from 23.4k in the same upstream files, 35k in the full
+upstream tree) plus 9.3k lines of headers in `minigc/include`.
 
-Steps:
+Tooling (vendored in `minigc/tools/`): `unifdef` 2.12 (Tony Finch,
+BSD-licensed, single file) and `join_directives.py`, which joins
+backslash-continued preprocessor directives onto one line — a semantic
+no-op required because unifdef cannot evaluate multi-line directives and
+bdwgc wraps long conditions. `tools/extract.sh` runs both.
 
-1. **Copy** the Phase A sources plus required headers: public
-   `include/gc/gc.h`, `gc_config_macros.h`, `gc_version.h`, `gc_mark.h`;
-   private `gc_priv.h`, `gc_pmark.h`, `gc_hdrs.h`, `gc_locks.h`,
-   `gc_alloc_ptrs.h`, `gcconfig.h`.
-2. **`unifdef` pass** with a fixed macro assignment.
-   Forced off: `THREADS`, `GC_PTHREADS`, `GC_WIN32_THREADS`,
-   `PARALLEL_MARK`, `THREAD_LOCAL_ALLOC`, all VDB variants
-   (`MPROTECT_VDB`, `PROC_VDB`, `SOFT_VDB`, `GWW_VDB`, `MANUAL_VDB`),
-   `GC_GCJ_SUPPORT`, `ENABLE_DISCLAIM`, `KEEP_BACK_PTRS`,
-   `MAKE_BACK_GRAPH`, `CHECKSUMS`, `DBG_HDRS_ALL`.
-   Forced on: `GC_DISABLE_INCREMENTAL`, `NO_DEBUGGING`.
-   Left alone: platform selectors, `GC_ASSERTIONS`, tuning macros.
-3. **Rewrite `gcconfig.h` by hand** to cover exactly the three target
-   platforms (a few hundred lines instead of ~5000). Trim `os_dep.c` to
-   the mmap, VirtualAlloc, and Darwin paths.
-4. **Simplify support headers**: `gc_locks.h` reduces to empty macros;
-   remove leftover thread plumbing from `misc.c` and `gc_priv.h`.
-5. **Hard-code on-demand semantics** (§6): patch `GC_collect_or_expand`
-   to always expand, make `GC_gcollect` collect unconditionally, and
-   drop the wrapper's enable/disable dance.
-6. **Verify**: build `gctest` and `ondemand_test` against `minigc` on
-   all three platforms; diff observable behavior (heap size trajectories,
-   reclamation, finalizer runs) against the Phase A baseline.
+Steps as executed:
+
+1. **Copy** the Phase A sources plus required headers into
+   `minigc/src` and `minigc/include`: public `gc.h`,
+   `gc_config_macros.h`, `gc_version.h`, `gc_mark.h`, `gc_tiny_fl.h`,
+   `gc_inline.h`, `javaxfc.h`; private `gc_priv.h`, `gc_pmark.h`,
+   `gc_hdrs.h`, `gc_locks.h`, `gc_alloc_ptrs.h`, `gcconfig.h`,
+   `dbg_mlc.h`.
+2. **Feature `unifdef` pass** (`tools/extract.def`): threads, parallel
+   mark, thread-local alloc, all VDB variants, gcj, disclaim, back
+   pointers, checksums, debug headers, malloc redirection forced off;
+   `GC_DISABLE_INCREMENTAL`, `NO_DEBUGGING`, `DONT_USE_ATEXIT` forced
+   on. Platform selectors, `GC_ASSERTIONS`, and tuning macros left
+   untouched.
+3. **Platform `unifdef` pass** (`tools/platform.def`) instead of the
+   originally planned handwritten `gcconfig.h`: every architecture
+   except x86_64/aarch64 and every OS except Linux, Darwin, and Win32
+   forced off; the selectors for the three targets stay conditional.
+   `gcconfig.h` ~5000 → 1634 lines, `os_dep.c` 6291 → 2754,
+   `dyn_load.c` 1634 → 1013. The mechanical approach was chosen because
+   it is provable (step 5) where a rewrite is not.
+4. **Semantic patch** — a single change (see §6): `GC_try_to_collect_inner`
+   no longer consults `GC_dont_gc`, so explicit `GC_gcollect` works while
+   automatic collection is disabled. `gc_locks.h` had already collapsed
+   to no-ops via step 2; no further header surgery was needed.
+5. **Verify** (Linux/x86_64): (a) `gcc -E -P` output of every extracted
+   `.c` file is byte-identical to the corresponding upstream file under
+   the same flags — the pruning provably removed only dead code; (b)
+   `gctest` (upstream copy minus debug-allocator API calls, in
+   `minigc/tests/gctest.c`) and `ondemand_test` pass against both the
+   Phase A baseline and the extracted tree with identical heap numbers.
+   Windows and macOS builds remain to be run on real machines; the
+   `-E` equivalence check can be repeated there.
 
 ## 6. On-demand-only collection semantics
 
@@ -159,8 +175,16 @@ heuristics fire. Two mechanisms give us "collect only when asked":
   set, an explicit collection must temporarily re-enable:
   `GC_enable(); GC_gcollect(); GC_disable();` — encapsulated in
   `mgc_collect()`.
-- **Phase B (~10 lines of source change):** `GC_collect_or_expand`
-  always expands; `GC_gcollect` runs unconditionally. No flag juggling.
+- **Phase B (as executed — one-line source change):**
+  `GC_try_to_collect_inner` no longer checks `GC_dont_gc`, so explicit
+  `GC_gcollect` always collects; `mgc_collect()` needs no flag juggling.
+  `GC_dont_gc` (via `GC_disable()` in `mgc_init`) remains the mechanism
+  that stops allocation-triggered collection — it is upstream's purpose
+  for that flag. The originally planned stronger patch (allocation can
+  *never* collect, unconditionally) was tried and rejected: `gctest`
+  depends on automatic collection and its heap-growth acceptance check
+  fails without it. Keeping the behavior runtime-selected preserves the
+  acceptance test and lets embedders choose either mode.
 
 ## 7. What is unchanged conceptually
 

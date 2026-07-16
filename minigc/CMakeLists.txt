@@ -59,3 +59,30 @@ add_test(NAME gctest COMMAND gctest)
 add_executable(ondemand_test tests/ondemand_test.c)
 target_link_libraries(ondemand_test PRIVATE minigc)
 add_test(NAME ondemand_test COMMAND ondemand_test)
+
+# ------------------------------------------------- Phase B: extracted tree ---
+# Same collector extracted into minigc/src + minigc/include (see design doc
+# sections 5-6), with GC_gcollect patched to ignore GC_dont_gc.
+file(GLOB MINIGC2_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
+
+add_library(minigc_extracted STATIC ${MINIGC2_SRCS} gc_ondemand.c)
+target_include_directories(minigc_extracted
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(minigc_extracted
+    PRIVATE GC_DISABLE_INCREMENTAL NO_DEBUGGING DONT_USE_ATEXIT
+            MINIGC_EXTRACTED
+    PUBLIC GC_NOT_DLL)
+if(NOT MSVC)
+    target_compile_options(minigc_extracted PRIVATE -Wall)
+endif()
+
+# tests/gctest.c is upstream gctest minus the debug-allocator API calls.
+add_executable(gctest2 tests/gctest.c)
+target_compile_definitions(gctest2 PRIVATE NO_TYPED_TEST NO_DEBUGGING)
+target_link_libraries(gctest2 PRIVATE minigc_extracted)
+add_test(NAME gctest2 COMMAND gctest2)
+
+add_executable(ondemand_test2 tests/ondemand_test.c)
+target_compile_definitions(ondemand_test2 PRIVATE MINIGC_EXTRACTED)
+target_link_libraries(ondemand_test2 PRIVATE minigc_extracted)
+add_test(NAME ondemand_test2 COMMAND ondemand_test2)

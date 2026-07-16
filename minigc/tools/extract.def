@@ -1,0 +1,65 @@
+/* minigc Phase B unifdef macro assignment (design doc section 5).
+ * #define = forced on, #undef = forced off.
+ * Symbols not listed here (platform selectors, GC_ASSERTIONS, tuning
+ * macros) are left untouched by unifdef.
+ */
+
+/* forced on */
+#define GC_DISABLE_INCREMENTAL 1
+#define NO_DEBUGGING 1
+#define DONT_USE_ATEXIT 1
+
+/* threads */
+#undef THREADS
+#undef GC_THREADS
+#undef GC_PTHREADS
+#undef GC_WIN32_THREADS
+#undef GC_WIN32_PTHREADS
+#undef GC_DARWIN_THREADS
+#undef GC_RTEMS_PTHREADS
+#undef PARALLEL_MARK
+#undef THREAD_LOCAL_ALLOC
+#undef THREAD_SANITIZER
+#undef GC_ENABLE_SUSPEND_THREAD
+#undef CAN_HANDLE_FORK
+#undef HANDLE_FORK
+
+/* incremental / virtual dirty bits */
+#undef MPROTECT_VDB
+#undef PROC_VDB
+#undef SOFT_VDB
+#undef GWW_VDB
+#undef MANUAL_VDB
+#undef DEFAULT_VDB
+
+/* optional subsystems */
+#undef CHECKSUMS
+#undef GC_GCJ_SUPPORT
+#undef ENABLE_DISCLAIM
+#undef KEEP_BACK_PTRS
+#undef MAKE_BACK_GRAPH
+#undef DBG_HDRS_ALL
+#undef SHORT_DBG_HDRS
+#undef GC_NO_FINALIZATION
+#undef JAVA_FINALIZATION
+#undef REDIRECT_MALLOC
+#undef REDIRECT_REALLOC
+#undef REDIRECT_FREE
+#undef USE_PROC_FOR_LIBRARIES
+#undef SMALL_CONFIG
+#undef LARGE_CONFIG
+#undef LINT2
+#undef CPPCHECK
+
+/* non-target platforms with heavy footprints in the kept files */
+#undef MSWINCE
+#undef MSWIN_XBOX1
+#undef NN_PLATFORM_CTR
+#undef NINTENDO_SWITCH
+#undef SN_TARGET_PS3
+#undef NACL
+#undef OS2
+#undef AMIGA
+#undef SYMBIAN
+#undef VXWORKS
+#undef RTEMS
