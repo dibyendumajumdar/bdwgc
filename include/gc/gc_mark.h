@@ -239,7 +239,9 @@ GC_API GC_ATTR_DEPRECATED
  */
 GC_API GC_ATTR_CONST size_t GC_CALL GC_get_hblk_size(void);
 
-typedef void(GC_CALLBACK *GC_walk_hblk_fn)(struct GC_hblk_s *,
+struct mgc_arena; /*< minigc: explicit arena context */
+typedef void(GC_CALLBACK *GC_walk_hblk_fn)(struct mgc_arena *,
+                                           struct GC_hblk_s *,
                                            void * /* `client_data` */);
 
 /**
@@ -252,7 +254,8 @@ GC_API void GC_CALL GC_apply_to_all_blocks(GC_walk_hblk_fn,
     GC_ATTR_NONNULL(1);
 
 /* Same as `GC_walk_hblk_fn` but with index of the free list. */
-typedef void(GC_CALLBACK *GC_walk_free_blk_fn)(struct GC_hblk_s *,
+typedef void(GC_CALLBACK *GC_walk_free_blk_fn)(struct mgc_arena *,
+                                               struct GC_hblk_s *,
                                                int /* `index` */,
                                                void * /* `client_data` */);
 

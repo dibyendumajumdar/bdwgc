@@ -52,19 +52,24 @@
  */
 /* minigc: GC_hblkfreelist moved into mgc_arena. */
 
-GC_API void GC_CALL
-GC_iterate_free_hblks(GC_walk_free_blk_fn fn, void *client_data)
+GC_INNER void
+GC_iterate_free_hblks_ctx(struct mgc_arena *mctx, GC_walk_free_blk_fn fn, void *client_data)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   int i;
 
   for (i = 0; i <= N_HBLK_FLS; ++i) {
     struct hblk *h;
 
     for (h = GC_hblkfreelist[i]; h != NULL; h = HDR(h)->hb_next) {
-      fn(h, i, client_data);
+      fn(mctx, h, i, client_data);
     }
   }
+}
+
+GC_API void GC_CALL
+GC_iterate_free_hblks(GC_walk_free_blk_fn fn, void *client_data)
+{
+  GC_iterate_free_hblks_ctx(&GC_default_arena, fn, client_data);
 }
 
 /* Number of free bytes on each list.  Remains visible to `gcj`. */
@@ -122,7 +127,8 @@ GC_hblk_fl_from_blocks(struct mgc_arena *mctx, size_t blocks_needed)
 
 #if !defined(NO_DEBUGGING) || defined(GC_ASSERTIONS)
 static void GC_CALLBACK
-add_hb_sz(struct hblk *h, int i, void *total_free_ptr)
+add_hb_sz(struct mgc_arena *mctx, struct hblk *h, int i,
+          void *total_free_ptr)
 {
   UNUSED_ARG(i);
   *(word *)total_free_ptr += HDR(h)->hb_sz;
@@ -133,7 +139,7 @@ GC_compute_large_free_bytes(struct mgc_arena *mctx)
 {
   word total_free = 0;
 
-  GC_iterate_free_hblks(add_hb_sz, &total_free);
+  GC_iterate_free_hblks_ctx(mctx, add_hb_sz, &total_free);
   return total_free;
 }
 #endif /* !NO_DEBUGGING || GC_ASSERTIONS */
@@ -730,7 +736,7 @@ next_hblk_fits_better(struct mgc_arena *mctx, const hdr *hhdr, size_t size_avail
   if (size_needed + next_ofs > next_size)
     return FALSE; /*< not enough size */
 #ifndef NO_BLACK_LISTING
-  if (GC_is_black_listed((/* no const */ struct hblk *)next_hbp
+  if (GC_is_black_listed_ctx(mctx, (/* no const */ struct hblk *)next_hbp
                              + divHBLKSZ(next_ofs),
                          size_needed))
     return FALSE;
@@ -754,7 +760,7 @@ find_non_bl_hblk(struct mgc_arena *mctx, struct hblk *last_hbp, size_t size_rema
     struct hblk *next_hbp;
 
     last_hbp += divHBLKSZ(ALIGN_PAD_SZ(last_hbp, align_m1));
-    next_hbp = GC_is_black_listed(last_hbp, eff_size_needed);
+    next_hbp = GC_is_black_listed_ctx(mctx, last_hbp, eff_size_needed);
     if (NULL == next_hbp)
       return last_hbp; /*< not black-listed */
     last_hbp = next_hbp;

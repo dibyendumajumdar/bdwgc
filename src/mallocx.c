@@ -41,7 +41,7 @@
 GC_API int GC_CALL
 GC_get_kind_and_size(const void *p, size_t *psize)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   const hdr *hhdr = HDR(p);
 
   if (psize != NULL) {
@@ -50,28 +50,32 @@ GC_get_kind_and_size(const void *p, size_t *psize)
   return hhdr->hb_obj_kind;
 }
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_generic_or_special_malloc(size_t lb, int kind)
+GC_INNER void *
+GC_generic_or_special_malloc_ctx(struct mgc_arena *mctx, size_t lb, int kind)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   switch (kind) {
   case PTRFREE:
   case NORMAL:
-    return GC_malloc_kind(lb, kind);
+    return GC_malloc_kind_global_ctx(mctx, lb, kind);
   case UNCOLLECTABLE:
 #ifdef GC_ATOMIC_UNCOLLECTABLE
   case AUNCOLLECTABLE:
 #endif
-    return GC_generic_malloc_uncollectable(lb, kind);
+    return GC_generic_malloc_uncollectable_ctx(mctx, lb, kind);
   default:
     return GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */, 0);
   }
 }
 
-GC_API void *GC_CALL
-GC_realloc(void *p, size_t lb)
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_generic_or_special_malloc(size_t lb, int kind)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  return GC_generic_or_special_malloc_ctx(&GC_default_arena, lb, kind);
+}
+
+GC_INNER void *
+GC_realloc_ctx(struct mgc_arena *mctx, void *p, size_t lb)
+{
   hdr *hhdr;
   void *result;
 #if defined(_FORTIFY_SOURCE) && defined(__GNUC__) && !defined(__clang__)
@@ -90,7 +94,7 @@ GC_realloc(void *p, size_t lb)
 
   if (NULL == p) {
     /* Required by ANSI. */
-    return GC_malloc(lb);
+    return GC_malloc_ctx(mctx, lb);
   }
   if (0 == lb) /* `&& p != NULL` */ {
 #ifndef IGNORE_FREE
@@ -174,7 +178,7 @@ GC_realloc(void *p, size_t lb)
      */
     sz = lb;
   }
-  result = GC_generic_or_special_malloc((word)lb, obj_kind);
+  result = GC_generic_or_special_malloc_ctx(mctx, (word)lb, obj_kind);
   if (LIKELY(result != NULL)) {
     /*
      * In case of shrink, it could also return original object.
@@ -190,13 +194,20 @@ GC_realloc(void *p, size_t lb)
 }
 
 GC_API void *GC_CALL
+GC_realloc(void *p, size_t lb)
+{
+  return GC_realloc_ctx(&GC_default_arena, p, lb);
+}
+
+GC_API void *GC_CALL
 GC_reallocf(void *p, size_t lb)
 {
-  void *result = GC_realloc(p, lb);
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
+  void *result = GC_realloc_ctx(mctx, p, lb);
 
 #ifndef IGNORE_FREE
   if (UNLIKELY(NULL == result))
-    GC_free(p);
+    GC_free_ctx(mctx, p);
 #endif
   return result;
 }
@@ -205,7 +216,7 @@ GC_reallocf(void *p, size_t lb)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_generic_malloc_ignore_off_page(size_t lb, int kind)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_generic_malloc_aligned(mctx, lb, kind, IGNORE_OFF_PAGE,
                                    0 /* `align_m1` */);
 }
@@ -213,14 +224,14 @@ GC_generic_malloc_ignore_off_page(size_t lb, int kind)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_ignore_off_page(size_t lb)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_generic_malloc_aligned(mctx, lb, NORMAL, IGNORE_OFF_PAGE, 0);
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_atomic_ignore_off_page(size_t lb)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_generic_malloc_aligned(mctx, lb, PTRFREE, IGNORE_OFF_PAGE, 0);
 }
 
@@ -231,7 +242,7 @@ GC_malloc_atomic_ignore_off_page(size_t lb)
 void GC_CALL
 GC_incr_bytes_allocd(size_t n)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_bytes_allocd += n;
 }
 
@@ -239,22 +250,21 @@ GC_incr_bytes_allocd(size_t n)
 void GC_CALL
 GC_incr_bytes_freed(size_t n)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_bytes_freed += n;
 }
 
 GC_API size_t GC_CALL
 GC_get_expl_freed_bytes_since_gc(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return (size_t)GC_bytes_freed;
 }
 
 
-GC_API void GC_CALL
-GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
+GC_INNER void
+GC_generic_malloc_many_ctx(struct mgc_arena *mctx, size_t lb_adjusted, int kind, void **result)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   void *op;
   void *p;
   void **opp;
@@ -265,7 +275,7 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
   struct hblk **rlh;
 
   if (UNLIKELY(!GC_is_initialized))
-    GC_init();
+    GC_init_ctx(mctx);
   GC_ASSERT(NONNULL_ARG_NOT_NULL(result));
   GC_ASSERT(lb_adjusted != 0 && (lb_adjusted & (GC_GRANULE_BYTES - 1)) == 0);
   /* Currently a single object is always allocated if manual VDB. */
@@ -280,7 +290,7 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
       obj_link(op) = NULL;
     *result = op;
 #ifndef NO_MANUAL_VDB
-    if (GC_manual_vdb && GC_is_heap_ptr(result)) {
+    if (GC_manual_vdb && GC_is_heap_ptr_ctx(mctx, result)) {
       GC_dirty_inner(mctx, result);
       REACHABLE_AFTER_DIRTY(op);
     }
@@ -322,7 +332,7 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
         GC_bytes_allocd += my_bytes_allocd;
         *result = op;
         UNLOCK();
-        (void)GC_clear_stack(NULL);
+        (void)GC_clear_stack_ctx(mctx, NULL);
         return;
       }
     }
@@ -373,12 +383,19 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
 
   *result = op;
   UNLOCK();
-  (void)GC_clear_stack(NULL);
+  (void)GC_clear_stack_ctx(mctx, NULL);
+}
+
+GC_API void GC_CALL
+GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
+{
+  GC_generic_malloc_many_ctx(&GC_default_arena, lb_adjusted, kind, result);
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_many(size_t lb)
 {
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   void *result;
   size_t lg, lb_adjusted;
 
@@ -386,7 +403,7 @@ GC_malloc_many(size_t lb)
     lb = 1;
   lg = ALLOC_REQUEST_GRANS(lb);
   lb_adjusted = GRANULES_TO_BYTES(lg);
-  GC_generic_malloc_many(lb_adjusted, NORMAL, &result);
+  GC_generic_malloc_many_ctx(mctx, lb_adjusted, NORMAL, &result);
   return result;
 }
 
@@ -397,10 +414,9 @@ GC_malloc_many(size_t lb)
  * (unlike the object header).
  */
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_memalign(size_t align, size_t lb)
+GC_INNER void *
+GC_memalign_ctx(struct mgc_arena *mctx, size_t align, size_t lb)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   size_t align_m1 = align - 1;
 
   /* Check the alignment argument. */
@@ -409,13 +425,20 @@ GC_memalign(size_t align, size_t lb)
 
   /* TODO: Use thread-local allocation. */
   if (align <= GC_GRANULE_BYTES)
-    return GC_malloc(lb);
+    return GC_malloc_ctx(mctx, lb);
   return GC_malloc_kind_aligned_global(mctx, lb, NORMAL, align_m1);
+}
+
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_memalign(size_t align, size_t lb)
+{
+  return GC_memalign_ctx(&GC_default_arena, align, lb);
 }
 
 GC_API int GC_CALL
 GC_posix_memalign(void **memptr, size_t align, size_t lb)
 {
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   void *p;
 
   /* Check alignment properly. */
@@ -423,7 +446,7 @@ GC_posix_memalign(void **memptr, size_t align, size_t lb)
     return EINVAL;
   }
 
-  p = GC_memalign(align, lb);
+  p = GC_memalign_ctx(mctx, align, lb);
   if (UNLIKELY(NULL == p)) {
     return ENOMEM;
   }
@@ -435,28 +458,29 @@ GC_posix_memalign(void **memptr, size_t align, size_t lb)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_valloc(size_t lb)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if (UNLIKELY(!GC_is_initialized))
-    GC_init();
+    GC_init_ctx(mctx);
   GC_ASSERT(GC_real_page_size != 0);
-  return GC_memalign(GC_real_page_size, lb);
+  return GC_memalign_ctx(mctx, GC_real_page_size, lb);
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_pvalloc(size_t lb)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if (UNLIKELY(!GC_is_initialized))
-    GC_init();
+    GC_init_ctx(mctx);
   GC_ASSERT(GC_real_page_size != 0);
   lb = SIZET_SAT_ADD(lb, GC_real_page_size - 1) & ~(GC_real_page_size - 1);
-  return GC_memalign(GC_real_page_size, lb);
+  return GC_memalign_ctx(mctx, GC_real_page_size, lb);
 }
 #endif /* !GC_NO_VALLOC */
 
 GC_API GC_ATTR_MALLOC char *GC_CALL
 GC_strdup(const char *s)
 {
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   /*
    * Implementation of a variant of `strdup()` that uses the collector
    * to allocate a copy of the string.
@@ -466,7 +490,7 @@ GC_strdup(const char *s)
   if (s == NULL)
     return NULL;
   lb = strlen(s) + 1;
-  copy = (char *)GC_malloc_atomic(lb);
+  copy = (char *)GC_malloc_atomic_ctx(mctx, lb);
   if (UNLIKELY(NULL == copy)) {
     errno = ENOMEM;
     return NULL;
@@ -478,12 +502,13 @@ GC_strdup(const char *s)
 GC_API GC_ATTR_MALLOC char *GC_CALL
 GC_strndup(const char *str, size_t size)
 {
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   char *copy;
   /* Note: `str` is expected to be non-`NULL`. */
   size_t len = strlen(str);
   if (UNLIKELY(len > size))
     len = size;
-  copy = (char *)GC_malloc_atomic(len + 1);
+  copy = (char *)GC_malloc_atomic_ctx(mctx, len + 1);
   if (UNLIKELY(NULL == copy)) {
     errno = ENOMEM;
     return NULL;
@@ -501,7 +526,7 @@ GC_API GC_ATTR_MALLOC wchar_t *GC_CALL
 GC_wcsdup(const wchar_t *str)
 {
   size_t lb = (wcslen(str) + 1) * sizeof(wchar_t);
-  wchar_t *copy = (wchar_t *)GC_malloc_atomic(lb);
+  wchar_t *copy = (wchar_t *)GC_malloc_atomic_ctx(mctx, lb);
 
   if (UNLIKELY(NULL == copy)) {
     errno = ENOMEM;
@@ -516,7 +541,8 @@ GC_wcsdup(const wchar_t *str)
 GC_API void *GC_CALL
 GC_malloc_stubborn(size_t lb)
 {
-  return GC_malloc(lb);
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
+  return GC_malloc_ctx(mctx, lb);
 }
 
 GC_API void GC_CALL

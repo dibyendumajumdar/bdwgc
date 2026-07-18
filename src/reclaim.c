@@ -32,7 +32,7 @@ GC_INNER void
 GC_add_smashed(struct mgc_arena *mctx, ptr_t smashed)
 {
   GC_ASSERT(I_HOLD_LOCK());
-  GC_ASSERT(GC_is_marked(GC_base(smashed)));
+  GC_ASSERT(GC_is_marked_ctx(mctx, GC_base_ctx(mctx, smashed)));
   /* FIXME: Prevent adding an object while printing smashed list. */
   GC_smashed[GC_n_smashed] = smashed;
   /*
@@ -47,13 +47,13 @@ GC_add_smashed(struct mgc_arena *mctx, ptr_t smashed)
 GC_INNER void
 GC_print_smashed_obj(struct mgc_arena *mctx, const char *msg, void *p, ptr_t clobbered)
 {
-  oh *ohdr = (oh *)GC_base(p);
+  oh *ohdr = (oh *)GC_base_ctx(mctx, p);
 
   GC_ASSERT(I_DONT_HOLD_LOCK());
   if (ADDR_GE((ptr_t)(&ohdr->oh_sz), clobbered) || NULL == ohdr->oh_string) {
     GC_err_printf("%s %p in or near object at %p(<smashed>, appr. sz= %lu)\n",
                   msg, (void *)clobbered, p,
-                  (unsigned long)(GC_size(ohdr) - DEBUG_BYTES));
+                  (unsigned long)(GC_size_ctx(mctx, ohdr) - DEBUG_BYTES));
   } else {
     GC_err_printf("%s %p in or near object at %p (%s:%d, sz= %lu)\n", msg,
                   (void *)clobbered, p,
@@ -76,7 +76,7 @@ GC_print_all_smashed_proc(struct mgc_arena *mctx)
   GC_err_printf("GC_check_heap_block: found %u smashed heap objects:\n",
                 GC_n_smashed);
   for (i = 0; i < GC_n_smashed; ++i) {
-    ptr_t base = (ptr_t)GC_base(GC_smashed[i]);
+    ptr_t base = (ptr_t)GC_base_ctx(mctx, GC_smashed[i]);
 
     GC_print_smashed_obj(mctx, "", base + sizeof(oh), GC_smashed[i]);
     GC_smashed[i] = NULL;
@@ -88,7 +88,7 @@ GC_INNER int
 GC_has_other_debug_info(struct mgc_arena *mctx, ptr_t base)
 {
   ptr_t body = (ptr_t)((oh *)base + 1);
-  size_t sz = GC_size(base);
+  size_t sz = GC_size_ctx(mctx, base);
 
   if (HBLKPTR(base) != HBLKPTR(body) || sz < DEBUG_BYTES + EXTRA_BYTES) {
     return 0;
@@ -110,27 +110,27 @@ GC_push_reclaim_structures(struct mgc_arena *mctx)
 {
 #ifndef NO_FIND_LEAK
   if (UNLIKELY(GC_n_leaked > 0))
-    GC_push_all(GC_leaked, GC_leaked + GC_n_leaked);
+    GC_push_all_ctx(mctx, GC_leaked, GC_leaked + GC_n_leaked);
 #endif
   if (UNLIKELY(GC_n_smashed > 0))
-    GC_push_all(GC_smashed, GC_smashed + GC_n_smashed);
+    GC_push_all_ctx(mctx, GC_smashed, GC_smashed + GC_n_smashed);
 }
 
 GC_INNER void
-GC_default_print_heap_obj_proc(ptr_t p)
+GC_default_print_heap_obj_proc(struct mgc_arena *mctx, ptr_t p)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
-  ptr_t base = (ptr_t)GC_base(p);
+  ptr_t base = (ptr_t)GC_base_ctx(mctx, p);
   int kind = HDR(base)->hb_obj_kind;
 
   GC_err_printf("object at %p of appr. %lu bytes (%s)\n", (void *)base,
-                (unsigned long)GC_size(base),
+                (unsigned long)GC_size_ctx(mctx, base),
                 kind == PTRFREE          ? "atomic"
                 : IS_UNCOLLECTABLE(kind) ? "uncollectable"
                                          : "composite");
 }
 
-GC_INNER void (*GC_print_heap_obj)(ptr_t p) = GC_default_print_heap_obj_proc;
+GC_INNER void (*GC_print_heap_obj)(struct mgc_arena *mctx, ptr_t p)
+    = GC_default_print_heap_obj_proc;
 
 GC_INNER void
 GC_print_all_errors(struct mgc_arena *mctx)
@@ -176,7 +176,7 @@ GC_print_all_errors(struct mgc_arena *mctx)
     ptr_t p = leaked[i];
 
 #    ifndef SKIP_LEAKED_OBJECTS_PRINTING
-    GC_print_heap_obj(p);
+    GC_print_heap_obj(mctx, p);
 #    endif
     GC_free(p);
   }
@@ -319,7 +319,7 @@ GC_check_leaked(struct mgc_arena *mctx, ptr_t base)
   for (i = 0; i < lpw; ++i)
     if ((GC_uintptr_t)p[i] != GC_FREED_MEM_MARKER) {
       /* Do not reclaim it in this cycle. */
-      GC_set_mark_bit(base);
+      GC_set_mark_bit_ctx(mctx, base);
       /* Alter-after-free has been detected. */
       GC_add_smashed(mctx, (ptr_t)(&p[i]));
       /* Do not report any other smashed locations in the object. */
@@ -340,7 +340,7 @@ GC_add_leaked(struct mgc_arena *mctx, ptr_t leaked)
   if (GC_n_leaked < MAX_LEAKED) {
     GC_leaked[GC_n_leaked++] = leaked;
     /* Make sure it is not reclaimed this cycle. */
-    GC_set_mark_bit(leaked);
+    GC_set_mark_bit_ctx(mctx, leaked);
   }
 }
 
@@ -436,9 +436,9 @@ GC_reclaim_small_nonempty_block(struct mgc_arena *mctx, struct hblk *hbp, size_t
  * and simply report free objects; do not actually reclaim them.
  */
 STATIC void GC_CALLBACK
-GC_reclaim_block(struct hblk *hbp, void *report_if_found)
+GC_reclaim_block(struct mgc_arena *mctx, struct hblk *hbp,
+                 void *report_if_found)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   hdr *hhdr;
   size_t sz; /*< size of objects in current block */
   struct obj_kind *ok;
@@ -598,7 +598,7 @@ GC_start_reclaim(struct mgc_arena *mctx, GC_bool report_if_found)
    * Go through all heap blocks, and reclaim unmarked objects or enqueue
    * the block for later processing.
    */
-  GC_apply_to_all_blocks(GC_reclaim_block, NUMERIC_TO_VPTR(report_if_found));
+  GC_apply_to_all_blocks_ctx(mctx, GC_reclaim_block, NUMERIC_TO_VPTR(report_if_found));
 
 #ifdef EAGER_SWEEP
   /*
@@ -694,9 +694,9 @@ struct enumerate_reachable_s {
 };
 
 STATIC void GC_CALLBACK
-GC_do_enumerate_reachable_objects(struct hblk *hbp, void *ed_ptr)
+GC_do_enumerate_reachable_objects(struct mgc_arena *mctx, struct hblk *hbp,
+                                  void *ed_ptr)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   const hdr *hhdr = HDR(hbp);
   ptr_t p, plim;
   const struct enumerate_reachable_s *ped
@@ -726,10 +726,11 @@ GC_API void GC_CALL
 GC_enumerate_reachable_objects_inner(GC_reachable_object_proc proc,
                                      void *client_data)
 {
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   struct enumerate_reachable_s ed;
 
   GC_ASSERT(I_HOLD_READER_LOCK());
   ed.proc = proc;
   ed.client_data = client_data;
-  GC_apply_to_all_blocks(GC_do_enumerate_reachable_objects, &ed);
+  GC_apply_to_all_blocks_ctx(mctx, GC_do_enumerate_reachable_objects, &ed);
 }

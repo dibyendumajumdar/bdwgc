@@ -28,16 +28,15 @@ GC_default_same_obj_print_proc(void *p, void *q)
 GC_same_obj_print_proc_t GC_same_obj_print_proc
     = GC_default_same_obj_print_proc;
 
-GC_API void *GC_CALL
-GC_same_obj(void *p, void *q)
+GC_INNER void *
+GC_same_obj_ctx(struct mgc_arena *mctx, void *p, void *q)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   hdr *hhdr;
   ptr_t base, limit;
   size_t sz;
 
   if (UNLIKELY(!GC_is_initialized))
-    GC_init();
+    GC_init_ctx(mctx);
   hhdr = HDR(p);
   if (NULL == hhdr) {
     if (divHBLKSZ(ADDR(p)) != divHBLKSZ(ADDR(q)) && HDR(q) != NULL) {
@@ -93,6 +92,12 @@ GC_same_obj(void *p, void *q)
   return p;
 }
 
+GC_API void *GC_CALL
+GC_same_obj(void *p, void *q)
+{
+  return GC_same_obj_ctx(&GC_default_arena, p, q);
+}
+
 STATIC void GC_CALLBACK
 GC_default_is_valid_displacement_print_proc(void *p)
 {
@@ -102,10 +107,9 @@ GC_default_is_valid_displacement_print_proc(void *p)
 GC_valid_ptr_print_proc_t GC_is_valid_displacement_print_proc
     = GC_default_is_valid_displacement_print_proc;
 
-GC_API void *GC_CALL
-GC_is_valid_displacement(void *p)
+GC_INNER void *
+GC_is_valid_displacement_ctx(struct mgc_arena *mctx, void *p)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
 #ifdef NO_ALL_INTERIOR_POINTERS
   const /*< for CPPCHECK */
 #endif
@@ -114,7 +118,7 @@ GC_is_valid_displacement(void *p)
   size_t offset, sz;
 
   if (UNLIKELY(!GC_is_initialized))
-    GC_init();
+    GC_init_ctx(mctx);
   if (NULL == p)
     return NULL;
   hhdr = HDR(p);
@@ -139,6 +143,12 @@ GC_is_valid_displacement(void *p)
     GC_is_valid_displacement_print_proc((ptr_t)p);
   }
   return p;
+}
+
+GC_API void *GC_CALL
+GC_is_valid_displacement(void *p)
+{
+  return GC_is_valid_displacement_ctx(&GC_default_arena, p);
 }
 
 STATIC void GC_CALLBACK
@@ -180,11 +190,11 @@ GC_is_static_root(struct mgc_arena *mctx, ptr_t p)
 GC_API void *GC_CALL
 GC_is_visible(void *p)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   const hdr *hhdr;
 
   if (UNLIKELY(!GC_is_initialized))
-    GC_init();
+    GC_init_ctx(mctx);
   if ((ADDR(p) & (ALIGNMENT - 1)) != 0)
     goto fail;
   hhdr = HDR(p);
@@ -215,7 +225,7 @@ GC_is_visible(void *p)
     /* `p` points to the heap. */
     word descr;
     /* TODO: Should `GC_base` be manually inlined? */
-    ptr_t base = (ptr_t)GC_base(p);
+    ptr_t base = (ptr_t)GC_base_ctx(mctx, p);
 
     if (NULL == base)
       goto fail;
@@ -267,11 +277,12 @@ fail:
 GC_API void *GC_CALL
 GC_pre_incr(void **p, ptrdiff_t how_much)
 {
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   void *initial = *p;
-  void *result = GC_same_obj((ptr_t)initial + how_much, initial);
+  void *result = GC_same_obj_ctx(mctx, (ptr_t)initial + how_much, initial);
 
   if (!GC_all_interior_pointers) {
-    (void)GC_is_valid_displacement(result);
+    (void)GC_is_valid_displacement_ctx(mctx, result);
   }
   *p = result;
   return result; /*< updated pointer */
@@ -280,11 +291,12 @@ GC_pre_incr(void **p, ptrdiff_t how_much)
 GC_API void *GC_CALL
 GC_post_incr(void **p, ptrdiff_t how_much)
 {
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   void *initial = *p;
-  void *result = GC_same_obj((ptr_t)initial + how_much, initial);
+  void *result = GC_same_obj_ctx(mctx, (ptr_t)initial + how_much, initial);
 
   if (!GC_all_interior_pointers) {
-    (void)GC_is_valid_displacement(result);
+    (void)GC_is_valid_displacement_ctx(mctx, result);
   }
   *p = result;
   return initial; /*< original `*p` */

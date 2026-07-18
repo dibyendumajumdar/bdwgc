@@ -49,7 +49,7 @@ GC_copy_bl(struct mgc_arena *mctx, const word *old, word *dest)
 STATIC void
 GC_print_blacklisted_ptr(struct mgc_arena *mctx, ptr_t p, ptr_t source, const char *kind_str)
 {
-  ptr_t base = (ptr_t)GC_base(source);
+  ptr_t base = (ptr_t)GC_base_ctx(mctx, source);
 
   if (NULL == base) {
     GC_err_printf("Black listing (%s) %p referenced from %p in %s\n", kind_str,
@@ -64,7 +64,7 @@ GC_print_blacklisted_ptr(struct mgc_arena *mctx, ptr_t p, ptr_t source, const ch
     GC_err_printf("Black listing (%s) %p referenced from %p in"
                   " object at %p of appr. %lu bytes\n",
                   kind_str, (void *)p, (void *)source, (void *)base,
-                  (unsigned long)GC_size(base));
+                  (unsigned long)GC_size_ctx(mctx, base));
   }
 }
 #  endif /* PRINT_BLACK_LIST */
@@ -208,10 +208,9 @@ GC_add_to_black_list_stack(struct mgc_arena *mctx, ptr_t p)
 
 #endif /* !NO_BLACK_LISTING */
 
-GC_API struct GC_hblk_s *GC_CALL
-GC_is_black_listed(struct GC_hblk_s *h, size_t len)
+GC_INNER struct GC_hblk_s *
+GC_is_black_listed_ctx(struct mgc_arena *mctx, struct GC_hblk_s *h, size_t len)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
 #ifdef NO_BLACK_LISTING
   UNUSED_ARG(h);
   UNUSED_ARG(len);
@@ -244,6 +243,12 @@ GC_is_black_listed(struct GC_hblk_s *h, size_t len)
   }
 #endif
   return NULL;
+}
+
+GC_API struct GC_hblk_s *GC_CALL
+GC_is_black_listed(struct GC_hblk_s *h, size_t len)
+{
+  return GC_is_black_listed_ctx(&GC_default_arena, h, len);
 }
 
 #ifndef NO_BLACK_LISTING

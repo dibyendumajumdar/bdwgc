@@ -204,7 +204,7 @@ GC_get_maps(struct mgc_arena *mctx)
     int f;
 
     while (maps_size > GC_maps_buf_sz_m1) {
-      GC_scratch_recycle_no_gww(GC_maps_buf, GC_maps_buf_sz_m1 + 1);
+      GC_scratch_recycle_no_gww(mctx, GC_maps_buf, GC_maps_buf_sz_m1 + 1);
       /* Grow only by powers of 2, since we leak "too small" buffers. */
       while (maps_size > GC_maps_buf_sz_m1)
         GC_maps_buf_sz_m1 = (GC_maps_buf_sz_m1 << 1) + 1;
@@ -540,8 +540,8 @@ GC_get_writable_length(struct mgc_arena *mctx, ptr_t p, ptr_t *base)
   return buf.RegionSize;
 }
 
-GC_API int GC_CALL
-GC_get_stack_base(struct GC_stack_base *sb)
+GC_INNER int
+GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *sb)
 {
   /*
    * Note: this function should not acquire the allocator lock as it is
@@ -567,9 +567,15 @@ GC_get_stack_base(struct GC_stack_base *sb)
   sb->mem_base = trunc_sp + size;
   return GC_SUCCESS;
 }
-#  else /* CYGWIN */
+
 GC_API int GC_CALL
 GC_get_stack_base(struct GC_stack_base *sb)
+{
+  return GC_get_stack_base_ctx(&GC_default_arena, sb);
+}
+#  else /* CYGWIN */
+GC_INNER int
+GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *sb)
 {
   /*
    * An alternate variant for Cygwin (adapted from Dave Korn's gcc version
@@ -584,6 +590,12 @@ GC_get_stack_base(struct GC_stack_base *sb)
   sb->mem_base = _tlsbase;
 #    endif
   return GC_SUCCESS;
+}
+
+GC_API int GC_CALL
+GC_get_stack_base(struct GC_stack_base *sb)
+{
+  return GC_get_stack_base_ctx(&GC_default_arena, sb);
 }
 #  endif /* CYGWIN */
 #  define HAVE_GET_STACK_BASE
@@ -632,8 +644,8 @@ GC_setpagesize(struct mgc_arena *mctx)
 #  include <kernel/thread/thread_stack.h>
 #  include <pthread.h>
 
-GC_API int GC_CALL
-GC_get_stack_base(struct GC_stack_base *sb)
+GC_INNER int
+GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *sb)
 {
   pthread_t self = pthread_self();
   void *stack_addr = thread_stack_get(self);
@@ -645,6 +657,12 @@ GC_get_stack_base(struct GC_stack_base *sb)
   sb->mem_base = (ptr_t)stack_addr + thread_stack_get_size(self);
 #  endif
   return GC_SUCCESS;
+}
+
+GC_API int GC_CALL
+GC_get_stack_base(struct GC_stack_base *sb)
+{
+  return GC_get_stack_base_ctx(&GC_default_arena, sb);
 }
 #  define HAVE_GET_STACK_BASE
 #endif /* EMBOX */
@@ -1001,10 +1019,9 @@ GC_get_main_stack_base(struct mgc_arena *mctx)
 #ifndef HAVE_GET_STACK_BASE
 
 #  ifdef NEED_FIND_LIMIT
-GC_API int GC_CALL
-GC_get_stack_base(struct GC_stack_base *b)
+GC_INNER int
+GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *b)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   IF_CANCEL(int cancel_state;)
 
   /*
@@ -1026,9 +1043,15 @@ GC_get_stack_base(struct GC_stack_base *b)
   UNLOCK();
   return GC_SUCCESS;
 }
-#  else /* !NEED_FIND_LIMIT */
+
 GC_API int GC_CALL
 GC_get_stack_base(struct GC_stack_base *b)
+{
+  return GC_get_stack_base_ctx(&GC_default_arena, b);
+}
+#  else /* !NEED_FIND_LIMIT */
+GC_INNER int
+GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *b)
 {
 #    if defined(GET_MAIN_STACKBASE_SPECIAL) && !defined(THREADS) && !defined(IA64)
   b->mem_base = GC_get_main_stack_base(mctx);
@@ -1037,6 +1060,12 @@ GC_get_stack_base(struct GC_stack_base *b)
   UNUSED_ARG(b);
   return GC_UNIMPLEMENTED;
 #    endif
+}
+
+GC_API int GC_CALL
+GC_get_stack_base(struct GC_stack_base *b)
+{
+  return GC_get_stack_base_ctx(&GC_default_arena, b);
 }
 #  endif
 
@@ -1049,7 +1078,7 @@ GC_get_main_stack_base(struct mgc_arena *mctx)
   /* Default implementation. */
   struct GC_stack_base sb;
 
-  if (GC_get_stack_base(&sb) != GC_SUCCESS)
+  if (GC_get_stack_base_ctx(mctx, &sb) != GC_SUCCESS)
     ABORT("GC_get_stack_base failed");
   GC_ASSERT(HOTTER_THAN(GC_approx_sp(mctx), (ptr_t)sb.mem_base));
   return (ptr_t)sb.mem_base;
@@ -2749,7 +2778,7 @@ GC_print_address_map(struct mgc_arena *mctx)
   GC_ASSERT(I_HOLD_LOCK());
   maps_ptr = GC_get_maps(mctx);
   GC_err_printf("---------- Begin address map ----------\n");
-  GC_err_puts(mctx, maps_ptr);
+  GC_err_puts(maps_ptr);
   GC_err_printf("---------- End address map ----------\n");
 }
 #endif /* LINUX && ELF */

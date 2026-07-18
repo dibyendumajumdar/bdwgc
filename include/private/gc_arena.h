@@ -3,10 +3,10 @@
  *
  * All mutable collector state lives in `struct mgc_arena`: the upstream
  * `GC_arrays` aggregate plus the file-scope globals that lived outside it
- * (see docs/minigc-design.md section 8).  `GC_ctx` designates the arena
- * that the collector code currently operates on; the macros below redirect
- * the historical global names to the current arena, so the whole tree is
- * arena-relative without textual changes to every use site.
+ * (see docs/minigc-design.md section 8).  Every internal function takes
+ * `struct mgc_arena *mctx` explicitly; the macros below redirect the
+ * historical global names to that parameter, so state access binds to
+ * the arena being operated on.
  *
  * This header is included from the end of gc_priv.h and must not be
  * included directly.
@@ -87,9 +87,8 @@ struct mgc_arena {
   size_t cap_os_regions;
 };
 
-/* The current arena.  Statically points at the default arena, so code
-   linked against plain GC_* entry points works unchanged. */
-extern struct mgc_arena *GC_ctx;
+/* The arena behind the legacy parameterless GC_* API (and behind
+   OS-initiated callbacks that cannot carry a context). */
 extern struct mgc_arena GC_default_arena;
 
 /* One-time per-arena initialization of the values above (mirrors the

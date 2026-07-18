@@ -40,12 +40,12 @@ GC_find_header(struct mgc_arena *mctx, const void *h)
 
 GC_INNER hdr *
 #ifdef PRINT_BLACK_LIST
-GC_header_cache_miss(ptr_t p, hdr_cache_entry *hce, ptr_t source)
+GC_header_cache_miss(struct mgc_arena *mctx, ptr_t p, hdr_cache_entry *hce,
+                     ptr_t source)
 #else
-GC_header_cache_miss(ptr_t p, hdr_cache_entry *hce)
+GC_header_cache_miss(struct mgc_arena *mctx, ptr_t p, hdr_cache_entry *hce)
 #endif
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   hdr *hhdr;
 
   HC_MISS();
@@ -338,10 +338,9 @@ GC_remove_counts(struct mgc_arena *mctx, const struct hblk *h, size_t sz /* byte
 
 #define HBLK_ADDR(bi, j) ((((bi)->key << LOG_BOTTOM_SZ) + (word)(j)) << LOG_HBLKSIZE)
 
-GC_API void GC_CALL
-GC_apply_to_all_blocks(GC_walk_hblk_fn fn, void *client_data)
+GC_INNER void
+GC_apply_to_all_blocks_ctx(struct mgc_arena *mctx, GC_walk_hblk_fn fn, void *client_data)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   bottom_index *bi;
 
   for (bi = GC_all_bottom_indices; bi != NULL; bi = bi->asc_link) {
@@ -355,12 +354,18 @@ GC_apply_to_all_blocks(GC_walk_hblk_fn fn, void *client_data)
       } else {
         if (!HBLK_IS_FREE(hhdr)) {
           GC_ASSERT(HBLK_ADDR(bi, j) == ADDR(hhdr->hb_block));
-          fn(hhdr->hb_block, client_data);
+          fn(mctx, hhdr->hb_block, client_data);
         }
         j--;
       }
     }
   }
+}
+
+GC_API void GC_CALL
+GC_apply_to_all_blocks(GC_walk_hblk_fn fn, void *client_data)
+{
+  GC_apply_to_all_blocks_ctx(&GC_default_arena, fn, client_data);
 }
 
 GC_INNER struct hblk *
