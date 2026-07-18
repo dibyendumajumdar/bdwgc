@@ -32,7 +32,7 @@
 #  endif
 
 GC_ATTR_NOINLINE GC_ATTR_NO_SANITIZE_ADDR GC_INNER void
-GC_with_callee_saves_pushed(GC_with_callee_saves_func fn, ptr_t arg)
+GC_with_callee_saves_pushed(struct mgc_arena *mctx, GC_with_callee_saves_func fn, ptr_t arg)
 {
   volatile int dummy;
   volatile ptr_t context = 0;

@@ -1,8 +1,7 @@
 # minigc: A Single-Threaded, On-Demand Conservative Mark-Sweep GC Extracted from bdwgc
 
-Status: Phases A, B, and C stage 1 complete (verified on Linux/x86_64;
-Windows/macOS builds pending). C stage 2 — explicit parameter threading —
-not yet started; see §8.5.
+Status: Phases A, B, and C (both stages) complete, verified on
+Linux/x86_64; Windows/macOS builds pending.
 Author: Dibyendu Majumdar (with Claude)
 Date: 2026-07-16
 
@@ -307,17 +306,44 @@ arenas — collecting one reclaims only its garbage and provably does not
 touch the other's heap numbers or live data, destroy leaves the survivor
 fully functional, and arenas can be recreated after destroy.
 
-### 8.5 Stage 2 — explicit parameter threading (not started)
+### 8.5 Stage 2 — explicit parameter threading (done)
 
-The chosen end state (§8.1) still stands: thread `mgc_arena *` through
-all internal functions file by file, in dependency order (`headers.c`,
-`allchblk.c`, `new_hblk.c` -> `malloc.c`/`mallocx.c` -> `mark.c`,
-`mark_rts.c`, `reclaim.c`, `alloc.c` -> `finalize.c`, `misc.c`), keeping
-the tree compiling at each step. The `gc_arena.h` macro layer makes this
-incremental: as a function gains its `mgc_arena *ctx` parameter, the
-macros can be retargeted from `GC_ctx` to `ctx` per file, and `GC_ctx`
-disappears when the last file converts. Stage 1's tests are the
-regression harness for every step.
+Executed as a whole-tree mechanical sweep (`tools/thread_ctx.py`) rather
+than file by file — the compiler, not the ordering, guarantees
+consistency:
+
+1. **Inventory.** The script parses every function defined in
+   `minigc/src` and the private headers and classifies it: 249 internal
+   functions (`GC_INNER`/`STATIC`/`GC_INLINE`/`GC_API_PRIV`) to thread;
+   29 excluded because their address is taken (mark procedures, stop
+   functions, fault handler, printf family, dyld callbacks) or they are
+   the arena API itself; 225 `GC_API` public functions keep their
+   signatures.
+2. **Sweep.** Every target gains `struct mgc_arena *mctx` as first
+   parameter — definitions, prototypes, and all call sites, with
+   comment/string-aware classification of declaration vs call contexts.
+   The `gc_arena.h` state macros were retargeted from `GC_ctx->` to
+   `mctx->`, so all state access binds to the parameter.
+3. **Compile-driven closure.** A fix loop parsed `gcc` errors: every
+   public entry point (or excluded callback) whose body needs state got
+   `struct mgc_arena *const mctx = GC_ctx;` inserted as its first
+   declaration — 141 such bindings. Manual repairs found by the same
+   loop: six function-aliasing macros in `gc_priv.h` whose parameter
+   lists the sweep had corrupted, a handful of call sites misclassified
+   as declarations (statements directly after `#endif`/comments), and
+   two boundary functions un-threaded (`GC_printf` — variadic with a
+   format attribute; `GC_incr_bytes_allocd/freed` — `GC_API_PRIV` called
+   by external code such as `gctest`).
+4. **End state.** Internal functions receive the arena explicitly;
+   `GC_ctx` survives only as the *current arena of the legacy `GC_*`
+   API*: its extern declaration, `arena.c` (which sets it), and the 141
+   entry-point bindings. The `mgc_arena_*` API could bypass it entirely
+   by calling threaded internals directly; it currently still routes
+   through the public `GC_*` layer for simplicity.
+
+Verification: the full suite (`gctest`, `ondemand_test`, `arena_test`)
+passes against the threaded tree with heap numbers identical to stage 1,
+compiled with `-Wall` and zero warnings.
 
 ## 9. Risks and notes
 

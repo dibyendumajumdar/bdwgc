@@ -152,7 +152,7 @@ typedef struct bi {
 #  define GET_HDR_ADDR(p, ha) do { REGISTER bottom_index *bi; GET_BI(p, bi); (ha) = &HDR_FROM_BI(bi, p); } while (0)
 #  define GET_HDR(p, hhdr) do { REGISTER hdr **_ha; GET_HDR_ADDR(p, _ha); (hhdr) = *_ha; } while (0)
 #  define SET_HDR(p, hhdr) do { REGISTER bottom_index *bi; GET_BI(p, bi); GC_ASSERT(bi != GC_all_nils); HDR_FROM_BI(bi, p) = (hhdr); } while (0)
-#  define HDR(p) GC_find_header(p)
+#  define HDR(p) GC_find_header(mctx, p)
 #endif
 
 /*

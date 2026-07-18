@@ -48,7 +48,7 @@ STATIC GC_has_static_roots_func GC_has_static_roots = 0;
  * could possibly have been written to.
  */
 STATIC void
-GC_cond_add_roots(ptr_t base, ptr_t limit)
+GC_cond_add_roots(struct mgc_arena *mctx, ptr_t base, ptr_t limit)
 {
   ptr_t stack_top;
 
@@ -56,17 +56,17 @@ GC_cond_add_roots(ptr_t base, ptr_t limit)
   if (base == limit)
     return;
   stack_top
-      = PTR_ALIGN_DOWN(GC_approx_sp(), GC_sysinfo.dwAllocationGranularity);
+      = PTR_ALIGN_DOWN(GC_approx_sp(mctx), GC_sysinfo.dwAllocationGranularity);
   if (ADDR_LT(stack_top, limit) && ADDR_LT(base, GC_stackbottom)) {
     /* Part of the stack; ignore it. */
     return;
   }
-  GC_add_roots_inner(base, limit, TRUE);
+  GC_add_roots_inner(mctx, base, limit, TRUE);
 }
 
 #  ifdef DYNAMIC_LOADING
 GC_INNER GC_bool
-GC_register_main_static_data(void)
+GC_register_main_static_data(struct mgc_arena *mctx)
 {
 #    if defined(CYGWIN) || defined(MSWINCE)
   return FALSE;
@@ -79,7 +79,7 @@ GC_register_main_static_data(void)
 
 #  ifdef DEBUG_VIRTUALQUERY
 void
-GC_dump_meminfo(MEMORY_BASIC_INFORMATION *buf)
+GC_dump_meminfo(struct mgc_arena *mctx, MEMORY_BASIC_INFORMATION *buf)
 {
   GC_printf(
       "BaseAddress= %p, AllocationBase= %p, RegionSize= 0x%lx\n"
@@ -102,7 +102,7 @@ GC_dump_meminfo(MEMORY_BASIC_INFORMATION *buf)
 #  endif
 
 GC_INNER void
-GC_register_dynamic_libraries(void)
+GC_register_dynamic_libraries(struct mgc_arena *mctx)
 {
   ptr_t p, base, limit;
 
@@ -144,12 +144,12 @@ GC_register_dynamic_libraries(void)
               || (!GC_wnt && buf.Type == MEM_PRIVATE)
 #  endif
                   )
-          && !GC_is_heap_base(buf.AllocationBase)) {
+          && !GC_is_heap_base(mctx, buf.AllocationBase)) {
 #  ifdef DEBUG_VIRTUALQUERY
-        GC_dump_meminfo(&buf);
+        GC_dump_meminfo(mctx, &buf);
 #  endif
         if (p != limit) {
-          GC_cond_add_roots(base, limit);
+          GC_cond_add_roots(mctx, base, limit);
           base = p;
         }
         limit = p + buf.RegionSize;
@@ -157,7 +157,7 @@ GC_register_dynamic_libraries(void)
       p += buf.RegionSize;
     }
   }
-  GC_cond_add_roots(base, limit);
+  GC_cond_add_roots(mctx, base, limit);
 }
 
 #elif defined(DYNAMIC_LOADING) /* `&& !ANY_MSWIN` */
@@ -225,6 +225,7 @@ EXTERN_C_END
 STATIC int
 GC_register_dynlib_callback(struct dl_phdr_info *info, size_t size, void *ptr)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   const ElfW(Phdr) * p;
   ptr_t load_ptr, my_start, my_end;
   int i;
@@ -279,7 +280,7 @@ GC_register_dynlib_callback(struct dl_phdr_info *info, size_t size, void *ptr)
                0);
           GC_load_segs_overflow_warned = TRUE;
         }
-        GC_add_roots_inner(my_start, my_end, TRUE);
+        GC_add_roots_inner(mctx, my_start, my_end, TRUE);
       } else {
         GC_load_segs[GC_n_load_segs].start = my_start;
         GC_load_segs[GC_n_load_segs].end = my_end;
@@ -288,7 +289,7 @@ GC_register_dynlib_callback(struct dl_phdr_info *info, size_t size, void *ptr)
         ++GC_n_load_segs;
       }
 #        else
-      GC_add_roots_inner(my_start, my_end, TRUE);
+      GC_add_roots_inner(mctx, my_start, my_end, TRUE);
 #        endif /* !PT_GNU_RELRO */
     }
   }
@@ -349,7 +350,7 @@ GC_register_dynlib_callback(struct dl_phdr_info *info, size_t size, void *ptr)
 }
 
 GC_INNER GC_bool
-GC_register_main_static_data(void)
+GC_register_main_static_data(struct mgc_arena *mctx)
 {
 #        if defined(DL_ITERATE_PHDR_STRONG) && !defined(CPPCHECK)
   /*
@@ -368,12 +369,12 @@ GC_register_main_static_data(void)
  * not there.
  */
 STATIC GC_bool
-GC_register_dynamic_libraries_dl_iterate_phdr(void)
+GC_register_dynamic_libraries_dl_iterate_phdr(struct mgc_arena *mctx)
 {
   int did_something;
 
   GC_ASSERT(I_HOLD_LOCK());
-  if (GC_register_main_static_data())
+  if (GC_register_main_static_data(mctx))
     return FALSE;
 
 #        ifdef PT_GNU_RELRO
@@ -389,9 +390,9 @@ GC_register_dynamic_libraries_dl_iterate_phdr(void)
 
     for (i = 0; i < GC_n_load_segs; ++i) {
       if (ADDR_LT(GC_load_segs[i].start, GC_load_segs[i].end))
-        GC_add_roots_inner(GC_load_segs[i].start, GC_load_segs[i].end, TRUE);
+        GC_add_roots_inner(mctx, GC_load_segs[i].start, GC_load_segs[i].end, TRUE);
       if (ADDR_LT(GC_load_segs[i].start2, GC_load_segs[i].end2))
-        GC_add_roots_inner(GC_load_segs[i].start2, GC_load_segs[i].end2, TRUE);
+        GC_add_roots_inner(mctx, GC_load_segs[i].start2, GC_load_segs[i].end2, TRUE);
     }
 #        endif
   } else {
@@ -428,14 +429,14 @@ GC_register_dynamic_libraries_dl_iterate_phdr(void)
      * `dl_iterate_phdr` may forget the static data segment in
      * statically linked executables.
      */
-    GC_add_roots_inner(datastart, dataend, TRUE);
+    GC_add_roots_inner(mctx, datastart, dataend, TRUE);
 #        ifdef GC_HAVE_DATAREGION2
     /* Subtract one to check also for `NULL` without a compiler warning. */
     if (ADDR(DATASTART2) - 1U >= ADDR(DATAEND2)) {
       ABORT_ARG2("Wrong DATASTART/END2 pair", ": %p .. %p", (void *)DATASTART2,
                  (void *)DATAEND2);
     }
-    GC_add_roots_inner(DATASTART2, DATAEND2, TRUE);
+    GC_add_roots_inner(mctx, DATASTART2, DATAEND2, TRUE);
 #        endif
   }
   return TRUE;
@@ -459,7 +460,7 @@ EXTERN_C_END
  * dynamic libraries.
  */
 STATIC struct link_map *
-GC_FirstDLOpenedLinkMap(void)
+GC_FirstDLOpenedLinkMap(struct mgc_arena *mctx)
 {
   static struct link_map *cachedResult = NULL;
 
@@ -515,17 +516,17 @@ GC_FirstDLOpenedLinkMap(void)
 }
 
 GC_INNER void
-GC_register_dynamic_libraries(void)
+GC_register_dynamic_libraries(struct mgc_arena *mctx)
 {
   struct link_map *lm;
 
   GC_ASSERT(I_HOLD_LOCK());
 #      ifdef HAVE_DL_ITERATE_PHDR
-  if (GC_register_dynamic_libraries_dl_iterate_phdr()) {
+  if (GC_register_dynamic_libraries_dl_iterate_phdr(mctx)) {
     return;
   }
 #      endif
-  for (lm = GC_FirstDLOpenedLinkMap(); lm != NULL; lm = lm->l_next) {
+  for (lm = GC_FirstDLOpenedLinkMap(mctx); lm != NULL; lm = lm->l_next) {
     const ElfW(Ehdr) * e;
     const ElfW(Phdr) * p;
     ptr_t load_ptr = (ptr_t)lm->l_addr;
@@ -541,7 +542,7 @@ GC_register_dynamic_libraries(void)
         if ((p->p_flags & PF_W) == 0)
           break;
         start = load_ptr + p->p_vaddr;
-        GC_add_roots_inner(start, start + p->p_memsz, TRUE);
+        GC_add_roots_inner(mctx, start, start + p->p_memsz, TRUE);
         break;
       default:
         break;
@@ -568,7 +569,7 @@ GC_register_dynamic_libraries(void)
 #    endif
 
 GC_INNER void
-GC_register_dynamic_libraries(void)
+GC_register_dynamic_libraries(struct mgc_arena *mctx)
 {
   /*
    * We use `/proc` to track down all parts of the address space that
@@ -596,7 +597,7 @@ GC_register_dynamic_libraries(void)
 
   GC_ASSERT(I_HOLD_LOCK());
   if (fd < 0) {
-    GC_snprintf_s_ld_s(buf, sizeof(buf), "/proc/", (long)getpid(), "");
+    GC_snprintf_s_ld_s(mctx, buf, sizeof(buf), "/proc/", (long)getpid(), "");
     fd = open(buf, O_RDONLY);
     if (fd < 0) {
       ABORT("/proc open failed");
@@ -611,7 +612,7 @@ GC_register_dynamic_libraries(void)
     /* Expansion, plus room for record 0. */
     current_sz = needed_sz * 2 + 1;
     addr_map
-        = (prmap_t *)GC_scratch_alloc((size_t)current_sz * sizeof(prmap_t));
+        = (prmap_t *)GC_scratch_alloc(mctx, (size_t)current_sz * sizeof(prmap_t));
     if (NULL == addr_map)
       ABORT("Insufficient memory for address map");
   }
@@ -640,7 +641,7 @@ GC_register_dynamic_libraries(void)
      * Probably this makes no sense.
      */
     start = (ptr_t)addr_map[i].pr_vaddr;
-    if (GC_roots_present(start)
+    if (GC_roots_present(mctx, start)
         || (ADDR(start) >= heap_start && ADDR(start) < heap_end))
       goto irrelevant;
 
@@ -682,7 +683,7 @@ GC_register_dynamic_libraries(void)
       }
     }
 #    endif /* !IRIX6 */
-    GC_add_roots_inner(start, limit, TRUE);
+    GC_add_roots_inner(mctx, start, limit, TRUE);
   irrelevant:;
   }
   /*
@@ -761,7 +762,7 @@ STATIC const char *const GC_dyld_bss_prefixes[]
 #    endif
 
 STATIC const char *
-GC_dyld_name_for_hdr(const struct GC_MACH_HEADER *phdr)
+GC_dyld_name_for_hdr(struct mgc_arena *mctx, const struct GC_MACH_HEADER *phdr)
 {
   unsigned long i, count = _dyld_image_count();
 
@@ -783,7 +784,7 @@ GC_dyld_name_for_hdr(const struct GC_MACH_HEADER *phdr)
 #    endif
 
 static void
-dyld_section_add_del(const struct GC_MACH_HEADER *phdr, intptr_t slide,
+dyld_section_add_del(struct mgc_arena *mctx, const struct GC_MACH_HEADER *phdr, intptr_t slide,
                      const char *dlpi_name, GC_has_static_roots_func callback,
                      const char *seg, const char *section_name, GC_bool is_add)
 {
@@ -820,7 +821,7 @@ dyld_section_add_del(const struct GC_MACH_HEADER *phdr, intptr_t slide,
       UNLOCK();
       return; /*< skip section */
     }
-    GC_add_roots_inner(start, finish, FALSE);
+    GC_add_roots_inner(mctx, start, finish, FALSE);
     UNLOCK();
   } else {
     GC_remove_roots(start, finish);
@@ -833,7 +834,7 @@ dyld_section_add_del(const struct GC_MACH_HEADER *phdr, intptr_t slide,
 }
 
 static void
-dyld_image_add_del(const struct GC_MACH_HEADER *phdr, intptr_t slide,
+dyld_image_add_del(struct mgc_arena *mctx, const struct GC_MACH_HEADER *phdr, intptr_t slide,
                    GC_has_static_roots_func callback, GC_bool is_add)
 {
   unsigned i, j;
@@ -846,11 +847,11 @@ dyld_image_add_del(const struct GC_MACH_HEADER *phdr, intptr_t slide,
   } else
 #    endif
   /* else */ {
-    dlpi_name = GC_dyld_name_for_hdr(phdr);
+    dlpi_name = GC_dyld_name_for_hdr(mctx, phdr);
   }
   for (i = 0; i < sizeof(GC_dyld_sections) / sizeof(GC_dyld_sections[0]);
        i++) {
-    dyld_section_add_del(phdr, slide, dlpi_name, callback,
+    dyld_section_add_del(mctx, phdr, slide, dlpi_name, callback,
                          GC_dyld_sections[i].seg, GC_dyld_sections[i].sect,
                          is_add);
   }
@@ -861,9 +862,9 @@ dyld_image_add_del(const struct GC_MACH_HEADER *phdr, intptr_t slide,
     for (i = 0; i <= L2_MAX_OFILE_ALIGNMENT; i++) {
       char section_name[11 + 20 + 1];
 
-      GC_snprintf_s_ld_s(section_name, sizeof(section_name),
+      GC_snprintf_s_ld_s(mctx, section_name, sizeof(section_name),
                          GC_dyld_bss_prefixes[j], (long)i, "");
-      dyld_section_add_del(phdr, slide, dlpi_name, 0 /* `callback` */,
+      dyld_section_add_del(mctx, phdr, slide, dlpi_name, 0 /* `callback` */,
                            SEG_DATA, section_name, is_add);
     }
   }
@@ -874,17 +875,17 @@ STATIC void
 GC_dyld_image_add(const struct GC_MACH_HEADER *phdr, intptr_t slide)
 {
   if (!GC_no_dls)
-    dyld_image_add_del(phdr, slide, GC_has_static_roots, TRUE);
+    dyld_image_add_del(mctx, phdr, slide, GC_has_static_roots, TRUE);
 }
 
 STATIC void
 GC_dyld_image_remove(const struct GC_MACH_HEADER *phdr, intptr_t slide)
 {
-  dyld_image_add_del(phdr, slide, 0 /* `callback` */, FALSE);
+  dyld_image_add_del(mctx, phdr, slide, 0 /* `callback` */, FALSE);
 }
 
 GC_INNER void
-GC_register_dynamic_libraries(void)
+GC_register_dynamic_libraries(struct mgc_arena *mctx)
 {
   /*
    * Currently does nothing.  The callbacks are setup by `GC_init_dyld()`.
@@ -907,7 +908,7 @@ GC_register_dynamic_libraries(void)
  */
 
 GC_INNER void
-GC_init_dyld(void)
+GC_init_dyld(struct mgc_arena *mctx)
 {
   static GC_bool initialized = FALSE;
 
@@ -980,7 +981,7 @@ GC_init_dyld(void)
 }
 
 GC_INNER GC_bool
-GC_register_main_static_data(void)
+GC_register_main_static_data(struct mgc_arena *mctx)
 {
   /* Already done through `dyld` callbacks. */
   return FALSE;
@@ -1000,7 +1001,7 @@ GC_register_main_static_data(void)
 
 #if !defined(HAVE_REGISTER_MAIN_STATIC_DATA) && defined(DYNAMIC_LOADING)
 GC_INNER GC_bool
-GC_register_main_static_data(void)
+GC_register_main_static_data(struct mgc_arena *mctx)
 {
   return TRUE;
 }

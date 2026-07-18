@@ -69,6 +69,7 @@ struct finalizable_object {
 GC_API void GC_CALL
 GC_push_finalizer_structures(void)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   ASSERT_ALIGNMENT(&GC_dl_hashtbl.head);
   ASSERT_ALIGNMENT(&GC_fnlz_roots);
 #  ifndef GC_LONG_REFS_NOT_NEEDED
@@ -94,7 +95,7 @@ GC_push_finalizer_structures(void)
  * size.  We update both `*table_ptr` and `*log_size_ptr` on success.
  */
 STATIC void
-GC_grow_table(struct hash_chain_entry ***table_ptr, unsigned *log_size_ptr,
+GC_grow_table(struct mgc_arena *mctx, struct hash_chain_entry ***table_ptr, unsigned *log_size_ptr,
               const size_t *entries_ptr)
 {
   size_t i;
@@ -162,7 +163,7 @@ GC_register_disappearing_link(void **link)
 }
 
 STATIC int
-GC_register_disappearing_link_inner(struct dl_hashtbl_s *dl_hashtbl,
+GC_register_disappearing_link_inner(struct mgc_arena *mctx, struct dl_hashtbl_s *dl_hashtbl,
                                     void **link, const void *obj,
                                     const char *tbl_log_name)
 {
@@ -181,7 +182,7 @@ GC_register_disappearing_link_inner(struct dl_hashtbl_s *dl_hashtbl,
   GC_ASSERT(obj != NULL && GC_base_C(obj) == obj);
   if (UNLIKELY(NULL == dl_hashtbl->head)
       || UNLIKELY(dl_hashtbl->entries > ((size_t)1 << dl_hashtbl->log_size))) {
-    GC_grow_table((struct hash_chain_entry ***)&dl_hashtbl->head,
+    GC_grow_table(mctx, (struct hash_chain_entry ***)&dl_hashtbl->head,
                   &dl_hashtbl->log_size, &dl_hashtbl->entries);
     GC_COND_LOG_PRINTF("Grew %s table to %u entries\n", tbl_log_name,
                        1U << dl_hashtbl->log_size);
@@ -236,16 +237,17 @@ GC_register_disappearing_link_inner(struct dl_hashtbl_s *dl_hashtbl,
 GC_API int GC_CALL
 GC_general_register_disappearing_link(void **link, const void *obj)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0 || !NONNULL_ARG_NOT_NULL(link))
     ABORT("Bad arg to GC_general_register_disappearing_link");
-  return GC_register_disappearing_link_inner(&GC_dl_hashtbl, link, obj, "dl");
+  return GC_register_disappearing_link_inner(mctx, &GC_dl_hashtbl, link, obj, "dl");
 }
 
 #    define FREE_DL_ENTRY(curr_dl) GC_free(curr_dl)
 
 /* Unregisters given `link` and returns the link entry to free. */
 GC_INLINE struct disappearing_link *
-GC_unregister_disappearing_link_inner(struct dl_hashtbl_s *dl_hashtbl,
+GC_unregister_disappearing_link_inner(struct mgc_arena *mctx, struct dl_hashtbl_s *dl_hashtbl,
                                       void **link)
 {
   struct disappearing_link *curr_dl;
@@ -279,6 +281,7 @@ GC_unregister_disappearing_link_inner(struct dl_hashtbl_s *dl_hashtbl,
 GC_API int GC_CALL
 GC_unregister_disappearing_link(void **link)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   struct disappearing_link *curr_dl;
 
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0) {
@@ -287,7 +290,7 @@ GC_unregister_disappearing_link(void **link)
   }
 
   LOCK();
-  curr_dl = GC_unregister_disappearing_link_inner(&GC_dl_hashtbl, link);
+  curr_dl = GC_unregister_disappearing_link_inner(mctx, &GC_dl_hashtbl, link);
   UNLOCK();
   if (NULL == curr_dl)
     return 0;
@@ -303,7 +306,7 @@ GC_unregister_disappearing_link(void **link)
  * the allocator lock to reveal hidden pointers.
  */
 GC_INLINE void
-GC_mark_fo(ptr_t real_ptr, finalization_mark_proc fo_mark_proc)
+GC_mark_fo(struct mgc_arena *mctx, ptr_t real_ptr, finalization_mark_proc fo_mark_proc)
 {
   GC_ASSERT(I_HOLD_LOCK());
   fo_mark_proc(real_ptr);
@@ -314,10 +317,10 @@ GC_mark_fo(ptr_t real_ptr, finalization_mark_proc fo_mark_proc)
 
 /* Complete a collection in progress, if any. */
 GC_INLINE void
-GC_complete_ongoing_collection(void)
+GC_complete_ongoing_collection(struct mgc_arena *mctx)
 {
-  if (UNLIKELY(GC_collection_in_progress())) {
-    while (!GC_mark_some(NULL)) {
+  if (UNLIKELY(GC_collection_in_progress(mctx))) {
+    while (!GC_mark_some(mctx, NULL)) {
       /* Empty. */
     }
   }
@@ -331,7 +334,7 @@ typedef union toggle_ref_u GCToggleRef;
 STATIC GC_toggleref_func GC_toggleref_callback = 0;
 
 GC_INNER void
-GC_process_togglerefs(void)
+GC_process_togglerefs(struct mgc_arena *mctx)
 {
   size_t i;
   size_t new_size = 0;
@@ -376,7 +379,7 @@ GC_process_togglerefs(void)
 STATIC void GC_normal_finalize_mark_proc(ptr_t);
 
 STATIC void
-GC_mark_togglerefs(void)
+GC_mark_togglerefs(struct mgc_arena *mctx)
 {
   size_t i;
 
@@ -389,15 +392,15 @@ GC_mark_togglerefs(void)
     void *obj = GC_toggleref_arr[i].strong_ref;
     if (obj != NULL && (ADDR(obj) & 1) == 0) {
       /* Push and mark the object. */
-      GC_mark_fo((ptr_t)obj, GC_normal_finalize_mark_proc);
+      GC_mark_fo(mctx, (ptr_t)obj, GC_normal_finalize_mark_proc);
       GC_set_mark_bit(obj);
-      GC_complete_ongoing_collection();
+      GC_complete_ongoing_collection(mctx);
     }
   }
 }
 
 STATIC void
-GC_clear_togglerefs(void)
+GC_clear_togglerefs(struct mgc_arena *mctx)
 {
   size_t i;
 
@@ -435,7 +438,7 @@ GC_get_toggleref_func(void)
 }
 
 static GC_bool
-ensure_toggleref_capacity(size_t capacity_inc)
+ensure_toggleref_capacity(struct mgc_arena *mctx, size_t capacity_inc)
 {
   GC_ASSERT(I_HOLD_LOCK());
   if (NULL == GC_toggleref_arr) {
@@ -476,13 +479,14 @@ ensure_toggleref_capacity(size_t capacity_inc)
 GC_API int GC_CALL
 GC_toggleref_add(void *obj, int is_strong_ref)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   int res = GC_SUCCESS;
 
   GC_ASSERT(NONNULL_ARG_NOT_NULL(obj));
   LOCK();
   GC_ASSERT((ADDR(obj) & 1) == 0 && obj == GC_base(obj));
   if (GC_toggleref_callback != 0) {
-    if (!ensure_toggleref_capacity(1)) {
+    if (!ensure_toggleref_capacity(mctx, 1)) {
       res = GC_NO_MEMORY;
     } else {
       GCToggleRef *r = &GC_toggleref_arr[GC_toggleref_array_size];
@@ -529,15 +533,17 @@ GC_get_await_finalize_proc(void)
 GC_API int GC_CALL
 GC_register_long_link(void **link, const void *obj)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0 || !NONNULL_ARG_NOT_NULL(link))
     ABORT("Bad arg to GC_register_long_link");
-  return GC_register_disappearing_link_inner(&GC_ll_hashtbl, link, obj,
+  return GC_register_disappearing_link_inner(mctx, &GC_ll_hashtbl, link, obj,
                                              "long dl");
 }
 
 GC_API int GC_CALL
 GC_unregister_long_link(void **link)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   struct disappearing_link *curr_dl;
 
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0) {
@@ -545,7 +551,7 @@ GC_unregister_long_link(void **link)
     return 0;
   }
   LOCK();
-  curr_dl = GC_unregister_disappearing_link_inner(&GC_ll_hashtbl, link);
+  curr_dl = GC_unregister_disappearing_link_inner(mctx, &GC_ll_hashtbl, link);
   UNLOCK();
   if (NULL == curr_dl)
     return 0;
@@ -556,7 +562,7 @@ GC_unregister_long_link(void **link)
 
 #  ifndef GC_MOVE_DISAPPEARING_LINK_NOT_NEEDED
 STATIC int
-GC_move_disappearing_link_inner(struct dl_hashtbl_s *dl_hashtbl, void **link,
+GC_move_disappearing_link_inner(struct mgc_arena *mctx, struct dl_hashtbl_s *dl_hashtbl, void **link,
                                 void **new_link)
 {
   const struct disappearing_link *new_dl;
@@ -617,6 +623,7 @@ GC_move_disappearing_link_inner(struct dl_hashtbl_s *dl_hashtbl, void **link,
 GC_API int GC_CALL
 GC_move_disappearing_link(void **link, void **new_link)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   int result;
 
   if ((ADDR(new_link) & (ALIGNMENT - 1)) != 0
@@ -627,7 +634,7 @@ GC_move_disappearing_link(void **link, void **new_link)
     return GC_NOT_FOUND;
   }
   LOCK();
-  result = GC_move_disappearing_link_inner(&GC_dl_hashtbl, link, new_link);
+  result = GC_move_disappearing_link_inner(mctx, &GC_dl_hashtbl, link, new_link);
   UNLOCK();
   return result;
 }
@@ -636,6 +643,7 @@ GC_move_disappearing_link(void **link, void **new_link)
 GC_API int GC_CALL
 GC_move_long_link(void **link, void **new_link)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   int result;
 
   if ((ADDR(new_link) & (ALIGNMENT - 1)) != 0
@@ -646,7 +654,7 @@ GC_move_long_link(void **link, void **new_link)
     return GC_NOT_FOUND;
   }
   LOCK();
-  result = GC_move_disappearing_link_inner(&GC_ll_hashtbl, link, new_link);
+  result = GC_move_disappearing_link_inner(mctx, &GC_ll_hashtbl, link, new_link);
   UNLOCK();
   return result;
 }
@@ -661,7 +669,8 @@ GC_move_long_link(void **link, void **new_link)
 STATIC void
 GC_normal_finalize_mark_proc(ptr_t p)
 {
-  GC_mark_stack_top = GC_ms_push_obj_hdr(p, HDR(p), GC_mark_stack_top,
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  GC_mark_stack_top = GC_ms_push_obj_hdr(mctx, p, HDR(p), GC_mark_stack_top,
                                          GC_mark_stack + GC_mark_stack_size);
 }
 
@@ -673,6 +682,7 @@ GC_normal_finalize_mark_proc(ptr_t p)
 STATIC void
 GC_ignore_self_finalize_mark_proc(ptr_t p)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   const hdr *hhdr = HDR(p);
   word descr = hhdr->hb_descr;
   ptr_t current_p;
@@ -728,7 +738,7 @@ GC_unreachable_finalize_mark_proc(ptr_t p)
  * guaranteed to not have been finalized when this finalizer is invoked.
  */
 STATIC void
-GC_register_finalizer_inner(void *obj, GC_finalization_proc fn, void *cd,
+GC_register_finalizer_inner(struct mgc_arena *mctx, void *obj, GC_finalization_proc fn, void *cd,
                             GC_finalization_proc *ofn, void **ocd,
                             finalization_mark_proc mp)
 {
@@ -748,7 +758,7 @@ GC_register_finalizer_inner(void *obj, GC_finalization_proc fn, void *cd,
     GC_need_unreachable_finalization = TRUE;
   if (UNLIKELY(NULL == GC_fnlz_roots.fo_head)
       || UNLIKELY(GC_fo_entries > ((size_t)1 << GC_log_fo_table_size))) {
-    GC_grow_table((struct hash_chain_entry ***)&GC_fnlz_roots.fo_head,
+    GC_grow_table(mctx, (struct hash_chain_entry ***)&GC_fnlz_roots.fo_head,
                   &GC_log_fo_table_size, &GC_fo_entries);
     GC_COND_LOG_PRINTF("Grew fo table to %u entries\n",
                        1U << GC_log_fo_table_size);
@@ -875,7 +885,8 @@ GC_API void GC_CALL
 GC_register_finalizer(void *obj, GC_finalization_proc fn, void *cd,
                       GC_finalization_proc *ofn, void **ocd)
 {
-  GC_register_finalizer_inner(obj, fn, cd, ofn, ocd,
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_normal_finalize_mark_proc);
 }
 
@@ -883,7 +894,8 @@ GC_API void GC_CALL
 GC_register_finalizer_ignore_self(void *obj, GC_finalization_proc fn, void *cd,
                                   GC_finalization_proc *ofn, void **ocd)
 {
-  GC_register_finalizer_inner(obj, fn, cd, ofn, ocd,
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_ignore_self_finalize_mark_proc);
 }
 
@@ -891,7 +903,8 @@ GC_API void GC_CALL
 GC_register_finalizer_no_order(void *obj, GC_finalization_proc fn, void *cd,
                                GC_finalization_proc *ofn, void **ocd)
 {
-  GC_register_finalizer_inner(obj, fn, cd, ofn, ocd,
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_null_finalize_mark_proc);
 }
 
@@ -899,8 +912,9 @@ GC_API void GC_CALL
 GC_register_finalizer_unreachable(void *obj, GC_finalization_proc fn, void *cd,
                                   GC_finalization_proc *ofn, void **ocd)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   GC_ASSERT(GC_java_finalization);
-  GC_register_finalizer_inner(obj, fn, cd, ofn, ocd,
+  GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_unreachable_finalize_mark_proc);
 }
 
@@ -912,7 +926,7 @@ GC_register_finalizer_unreachable(void *obj, GC_finalization_proc fn, void *cd,
  * otherwise returns a pointer to `GC_finalizer_nested`.
  */
 STATIC unsigned char *
-GC_check_finalizer_nested(void)
+GC_check_finalizer_nested(struct mgc_arena *mctx)
 {
   unsigned nesting_level = GC_finalizer_nested;
   if (nesting_level) {
@@ -930,7 +944,7 @@ GC_check_finalizer_nested(void)
 }
 
 GC_INLINE void
-GC_make_disappearing_links_disappear(struct dl_hashtbl_s *dl_hashtbl,
+GC_make_disappearing_links_disappear(struct mgc_arena *mctx, struct dl_hashtbl_s *dl_hashtbl,
                                      GC_bool is_remove_dangling)
 {
   size_t i;
@@ -987,7 +1001,7 @@ GC_make_disappearing_links_disappear(struct dl_hashtbl_s *dl_hashtbl,
 }
 
 GC_INNER void
-GC_finalize(void)
+GC_finalize(struct mgc_arena *mctx)
 {
   struct finalizable_object *curr_fo, *prev_fo, *next_fo;
   ptr_t real_ptr;
@@ -1005,15 +1019,15 @@ GC_finalize(void)
 #    endif
 
 #  ifndef GC_TOGGLE_REFS_NOT_NEEDED
-  GC_mark_togglerefs();
+  GC_mark_togglerefs(mctx);
 #  endif
-  GC_make_disappearing_links_disappear(&GC_dl_hashtbl, FALSE);
+  GC_make_disappearing_links_disappear(mctx, &GC_dl_hashtbl, FALSE);
 
   /*
    * Mark all objects reachable via chains of 1 or more pointers from
    * finalizable objects.
    */
-  GC_ASSERT(!GC_collection_in_progress());
+  GC_ASSERT(!GC_collection_in_progress(mctx));
   for (i = 0; i < fo_size; i++) {
     for (curr_fo = GC_fnlz_roots.fo_head[i]; curr_fo != NULL;
          curr_fo = fo_next(curr_fo)) {
@@ -1021,7 +1035,7 @@ GC_finalize(void)
       real_ptr = (ptr_t)GC_REVEAL_POINTER(curr_fo->fo_hidden_base);
       if (!GC_is_marked(real_ptr)) {
         GC_MARKED_FOR_FINALIZATION(real_ptr);
-        GC_mark_fo(real_ptr, curr_fo->fo_mark_proc);
+        GC_mark_fo(mctx, real_ptr, curr_fo->fo_mark_proc);
         if (GC_is_marked(real_ptr)) {
           WARN("Finalization cycle involving %p\n", real_ptr);
         }
@@ -1085,7 +1099,7 @@ GC_finalize(void)
       real_ptr = (ptr_t)curr_fo->fo_hidden_base; /*< revealed */
       if (!GC_is_marked(real_ptr)) {
         if (curr_fo->fo_mark_proc == GC_null_finalize_mark_proc) {
-          GC_mark_fo(real_ptr, GC_normal_finalize_mark_proc);
+          GC_mark_fo(mctx, real_ptr, GC_normal_finalize_mark_proc);
         }
         if (curr_fo->fo_mark_proc != GC_unreachable_finalize_mark_proc) {
           GC_set_mark_bit(real_ptr);
@@ -1138,14 +1152,14 @@ GC_finalize(void)
     GC_dirty(GC_fnlz_roots.fo_head); /*< entire object */
 
   /* Remove dangling disappearing links. */
-  GC_make_disappearing_links_disappear(&GC_dl_hashtbl, TRUE);
+  GC_make_disappearing_links_disappear(mctx, &GC_dl_hashtbl, TRUE);
 
 #  ifndef GC_TOGGLE_REFS_NOT_NEEDED
-  GC_clear_togglerefs();
+  GC_clear_togglerefs(mctx);
 #  endif
 #  ifndef GC_LONG_REFS_NOT_NEEDED
-  GC_make_disappearing_links_disappear(&GC_ll_hashtbl, FALSE);
-  GC_make_disappearing_links_disappear(&GC_ll_hashtbl, TRUE);
+  GC_make_disappearing_links_disappear(mctx, &GC_ll_hashtbl, FALSE);
+  GC_make_disappearing_links_disappear(mctx, &GC_ll_hashtbl, TRUE);
 #  endif
 
   if (GC_alloc_fail_count > 0) {
@@ -1171,7 +1185,7 @@ GC_finalize(void)
  * if any, is completed when the first finalizer is enqueued.
  */
 STATIC void
-GC_enqueue_all_finalizers(void)
+GC_enqueue_all_finalizers(struct mgc_arena *mctx)
 {
   size_t i;
   size_t fo_size
@@ -1187,9 +1201,9 @@ GC_enqueue_all_finalizers(void)
       struct finalizable_object *next_fo;
       ptr_t real_ptr = (ptr_t)GC_REVEAL_POINTER(curr_fo->fo_hidden_base);
 
-      GC_mark_fo(real_ptr, GC_normal_finalize_mark_proc);
+      GC_mark_fo(mctx, real_ptr, GC_normal_finalize_mark_proc);
       GC_set_mark_bit(real_ptr);
-      GC_complete_ongoing_collection();
+      GC_complete_ongoing_collection(mctx);
       next_fo = fo_next(curr_fo);
 
       /* Add to list of objects awaiting finalization. */
@@ -1209,18 +1223,19 @@ GC_enqueue_all_finalizers(void)
   GC_fo_entries = 0;
 }
 
-static int invoke_finalizers_internal(GC_bool all);
+static int invoke_finalizers_internal(struct mgc_arena *mctx, GC_bool all);
 
 GC_API void GC_CALL
 GC_finalize_all(void)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   for (;;) {
     LOCK();
     if (0 == GC_fo_entries) {
       UNLOCK();
       break;
     }
-    GC_enqueue_all_finalizers();
+    GC_enqueue_all_finalizers(mctx);
     UNLOCK();
 
     /*
@@ -1228,7 +1243,7 @@ GC_finalize_all(void)
      * when we should be notifying another thread to run them.
      * But otherwise we do not have a great way to wait for them to run.
      */
-    (void)invoke_finalizers_internal(TRUE);
+    (void)invoke_finalizers_internal(mctx, TRUE);
   }
 }
 
@@ -1237,6 +1252,7 @@ GC_finalize_all(void)
 GC_API void GC_CALL
 GC_set_interrupt_finalizers(unsigned value)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   LOCK();
   GC_interrupt_finalizers = value;
   UNLOCK();
@@ -1245,6 +1261,7 @@ GC_set_interrupt_finalizers(unsigned value)
 GC_API unsigned GC_CALL
 GC_get_interrupt_finalizers(void)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   unsigned value;
 
   READER_LOCK();
@@ -1256,6 +1273,7 @@ GC_get_interrupt_finalizers(void)
 GC_API int GC_CALL
 GC_should_invoke_finalizers(void)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
 #  ifdef AO_HAVE_load
   return GC_cptr_load((volatile ptr_t *)&GC_fnlz_roots.finalize_now) != NULL;
 #  else
@@ -1266,12 +1284,13 @@ GC_should_invoke_finalizers(void)
 GC_API int GC_CALL
 GC_invoke_finalizers(void)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   GC_ASSERT(I_DONT_HOLD_LOCK());
-  return invoke_finalizers_internal(FALSE);
+  return invoke_finalizers_internal(mctx, FALSE);
 }
 
 static int
-invoke_finalizers_internal(GC_bool all)
+invoke_finalizers_internal(struct mgc_arena *mctx, GC_bool all)
 {
   int count = 0;
   word bytes_freed_before = 0; /*< initialized to prevent warning */
@@ -1316,7 +1335,7 @@ invoke_finalizers_internal(GC_bool all)
 }
 
 GC_INNER void
-GC_notify_or_invoke_finalizers(void)
+GC_notify_or_invoke_finalizers(struct mgc_arena *mctx)
 {
   GC_finalizer_notifier_proc notifier_fn = 0;
 
@@ -1330,11 +1349,11 @@ GC_notify_or_invoke_finalizers(void)
   if (!GC_finalize_on_demand) {
     unsigned char *pnested;
 
-    pnested = GC_check_finalizer_nested();
+    pnested = GC_check_finalizer_nested(mctx);
     UNLOCK();
     /* Skip `GC_invoke_finalizers()` if nested. */
     if (pnested != NULL) {
-      (void)invoke_finalizers_internal(FALSE);
+      (void)invoke_finalizers_internal(mctx, FALSE);
       /* Reset since no more finalizers or interrupted. */
       *pnested = 0;
       GC_ASSERT(NULL == GC_fnlz_roots.finalize_now
@@ -1362,7 +1381,7 @@ GC_notify_or_invoke_finalizers(void)
 #    endif
 
 GC_INNER void
-GC_print_finalization_stats(void)
+GC_print_finalization_stats(struct mgc_arena *mctx)
 {
   const struct finalizable_object *fo;
   unsigned long ready = 0;

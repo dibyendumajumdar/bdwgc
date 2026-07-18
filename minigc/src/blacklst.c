@@ -34,20 +34,20 @@
  */
 
 STATIC void
-GC_clear_bl(word *bl)
+GC_clear_bl(struct mgc_arena *mctx, word *bl)
 {
   BZERO(bl, sizeof(page_hash_table));
 }
 
 STATIC void
-GC_copy_bl(const word *old, word *dest)
+GC_copy_bl(struct mgc_arena *mctx, const word *old, word *dest)
 {
   BCOPY(old, dest, sizeof(page_hash_table));
 }
 
 #  ifdef PRINT_BLACK_LIST
 STATIC void
-GC_print_blacklisted_ptr(ptr_t p, ptr_t source, const char *kind_str)
+GC_print_blacklisted_ptr(struct mgc_arena *mctx, ptr_t p, ptr_t source, const char *kind_str)
 {
   ptr_t base = (ptr_t)GC_base(source);
 
@@ -70,45 +70,45 @@ GC_print_blacklisted_ptr(ptr_t p, ptr_t source, const char *kind_str)
 #  endif /* PRINT_BLACK_LIST */
 
 GC_INNER void
-GC_bl_init_no_interiors(void)
+GC_bl_init_no_interiors(struct mgc_arena *mctx)
 {
   GC_ASSERT(I_HOLD_LOCK());
   if (NULL == GC_incomplete_normal_bl) {
-    GC_old_normal_bl = (word *)GC_scratch_alloc(sizeof(page_hash_table));
+    GC_old_normal_bl = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
     GC_incomplete_normal_bl
-        = (word *)GC_scratch_alloc(sizeof(page_hash_table));
+        = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
     if (NULL == GC_old_normal_bl || NULL == GC_incomplete_normal_bl) {
       GC_err_printf("Insufficient memory for black list\n");
       EXIT();
     }
-    GC_clear_bl(GC_old_normal_bl);
-    GC_clear_bl(GC_incomplete_normal_bl);
+    GC_clear_bl(mctx, GC_old_normal_bl);
+    GC_clear_bl(mctx, GC_incomplete_normal_bl);
   }
 }
 
 GC_INNER void
-GC_bl_init(void)
+GC_bl_init(struct mgc_arena *mctx)
 {
   GC_ASSERT(I_HOLD_LOCK());
   GC_black_list_spacing = MINHINCR * HBLKSIZE; /*< initial guess */
   if (!GC_all_interior_pointers) {
-    GC_bl_init_no_interiors();
+    GC_bl_init_no_interiors(mctx);
   }
   GC_ASSERT(NULL == GC_old_stack_bl && NULL == GC_incomplete_stack_bl);
-  GC_old_stack_bl = (word *)GC_scratch_alloc(sizeof(page_hash_table));
-  GC_incomplete_stack_bl = (word *)GC_scratch_alloc(sizeof(page_hash_table));
+  GC_old_stack_bl = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
+  GC_incomplete_stack_bl = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
   if (NULL == GC_old_stack_bl || NULL == GC_incomplete_stack_bl) {
     GC_err_printf("Insufficient memory for black list\n");
     EXIT();
   }
-  GC_clear_bl(GC_old_stack_bl);
-  GC_clear_bl(GC_incomplete_stack_bl);
+  GC_clear_bl(mctx, GC_old_stack_bl);
+  GC_clear_bl(mctx, GC_incomplete_stack_bl);
 }
 
-static word compute_total_stack_black_listed(void);
+static word compute_total_stack_black_listed(struct mgc_arena *mctx);
 
 GC_INNER void
-GC_promote_black_lists(void)
+GC_promote_black_lists(struct mgc_arena *mctx)
 {
   word *very_old_normal_bl = GC_old_normal_bl;
   word *very_old_stack_bl = GC_old_stack_bl;
@@ -118,12 +118,12 @@ GC_promote_black_lists(void)
   GC_old_normal_bl = GC_incomplete_normal_bl;
   GC_old_stack_bl = GC_incomplete_stack_bl;
   if (!GC_all_interior_pointers) {
-    GC_clear_bl(very_old_normal_bl);
+    GC_clear_bl(mctx, very_old_normal_bl);
   }
-  GC_clear_bl(very_old_stack_bl);
+  GC_clear_bl(mctx, very_old_stack_bl);
   GC_incomplete_normal_bl = very_old_normal_bl;
   GC_incomplete_stack_bl = very_old_stack_bl;
-  total_stack_black_listed = compute_total_stack_black_listed();
+  total_stack_black_listed = compute_total_stack_black_listed(mctx);
   GC_VERBOSE_LOG_PRINTF(
       "%lu bytes in heap blacklisted for interior pointers\n",
       (unsigned long)total_stack_black_listed);
@@ -143,12 +143,12 @@ GC_promote_black_lists(void)
 }
 
 GC_INNER void
-GC_unpromote_black_lists(void)
+GC_unpromote_black_lists(struct mgc_arena *mctx)
 {
   if (!GC_all_interior_pointers) {
-    GC_copy_bl(GC_old_normal_bl, GC_incomplete_normal_bl);
+    GC_copy_bl(mctx, GC_old_normal_bl, GC_incomplete_normal_bl);
   }
-  GC_copy_bl(GC_old_stack_bl, GC_incomplete_stack_bl);
+  GC_copy_bl(mctx, GC_old_stack_bl, GC_incomplete_stack_bl);
 }
 
 /*
@@ -159,10 +159,10 @@ GC_unpromote_black_lists(void)
 
 #  ifdef PRINT_BLACK_LIST
 GC_INNER void
-GC_add_to_black_list_normal(ptr_t p, ptr_t source)
+GC_add_to_black_list_normal(struct mgc_arena *mctx, ptr_t p, ptr_t source)
 #  else
 GC_INNER void
-GC_add_to_black_list_normal(ptr_t p)
+GC_add_to_black_list_normal(struct mgc_arena *mctx, ptr_t p)
 #  endif
 {
   GC_ASSERT(I_HOLD_LOCK());
@@ -172,7 +172,7 @@ GC_add_to_black_list_normal(ptr_t p)
     if (NULL == HDR(p) || get_pht_entry_from_index(GC_old_normal_bl, index)) {
 #  ifdef PRINT_BLACK_LIST
       if (!get_pht_entry_from_index(GC_incomplete_normal_bl, index)) {
-        GC_print_blacklisted_ptr(p, source, "normal");
+        GC_print_blacklisted_ptr(mctx, p, source, "normal");
       }
 #  endif
       backlist_set_pht_entry_from_index(GC_incomplete_normal_bl, index);
@@ -187,10 +187,10 @@ GC_add_to_black_list_normal(ptr_t p)
 
 #  ifdef PRINT_BLACK_LIST
 GC_INNER void
-GC_add_to_black_list_stack(ptr_t p, ptr_t source)
+GC_add_to_black_list_stack(struct mgc_arena *mctx, ptr_t p, ptr_t source)
 #  else
 GC_INNER void
-GC_add_to_black_list_stack(ptr_t p)
+GC_add_to_black_list_stack(struct mgc_arena *mctx, ptr_t p)
 #  endif
 {
   size_t index = PHT_HASH(p);
@@ -199,7 +199,7 @@ GC_add_to_black_list_stack(ptr_t p)
   if (NULL == HDR(p) || get_pht_entry_from_index(GC_old_stack_bl, index)) {
 #  ifdef PRINT_BLACK_LIST
     if (!get_pht_entry_from_index(GC_incomplete_stack_bl, index)) {
-      GC_print_blacklisted_ptr(p, source, "stack");
+      GC_print_blacklisted_ptr(mctx, p, source, "stack");
     }
 #  endif
     backlist_set_pht_entry_from_index(GC_incomplete_stack_bl, index);
@@ -211,6 +211,7 @@ GC_add_to_black_list_stack(ptr_t p)
 GC_API struct GC_hblk_s *GC_CALL
 GC_is_black_listed(struct GC_hblk_s *h, size_t len)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
 #ifdef NO_BLACK_LISTING
   UNUSED_ARG(h);
   UNUSED_ARG(len);
@@ -251,7 +252,7 @@ GC_is_black_listed(struct GC_hblk_s *h, size_t len)
  * for statistical purposes.  Looks only at the `GC_incomplete_stack_bl`.
  */
 STATIC word
-GC_number_stack_black_listed(struct hblk *start, struct hblk *endp1)
+GC_number_stack_black_listed(struct mgc_arena *mctx, struct hblk *start, struct hblk *endp1)
 {
   struct hblk *h;
   word result = 0;
@@ -267,7 +268,7 @@ GC_number_stack_black_listed(struct hblk *start, struct hblk *endp1)
 
 /* Return the total number of (stack) black-listed bytes. */
 static word
-compute_total_stack_black_listed(void)
+compute_total_stack_black_listed(struct mgc_arena *mctx)
 {
   size_t i;
   word total = 0;
@@ -276,7 +277,7 @@ compute_total_stack_black_listed(void)
     struct hblk *start = (struct hblk *)GC_heap_sects[i].hs_start;
     struct hblk *endp1 = start + divHBLKSZ(GC_heap_sects[i].hs_bytes);
 
-    total += GC_number_stack_black_listed(start, endp1);
+    total += GC_number_stack_black_listed(mctx, start, endp1);
   }
   return total * HBLKSIZE;
 }

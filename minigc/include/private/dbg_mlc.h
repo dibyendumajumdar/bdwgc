@@ -98,11 +98,11 @@ typedef struct {
  * it requires we do not hold the allocator lock.
  */
 #if defined(SAVE_CALL_CHAIN)
-#  define ADD_CALL_CHAIN(base, ra) GC_save_callers(((oh *)(base))->oh_ci)
-#  define PRINT_CALL_CHAIN(base) GC_print_callers(((oh *)(base))->oh_ci)
+#  define ADD_CALL_CHAIN(base, ra) GC_save_callers(mctx, ((oh *)(base))->oh_ci)
+#  define PRINT_CALL_CHAIN(base) GC_print_callers(mctx, ((oh *)(base))->oh_ci)
 #elif defined(GC_ADD_CALLER)
 #  define ADD_CALL_CHAIN(base, ra) ((oh *)(base))->oh_ci[0].ci_pc = (ra)
-#  define PRINT_CALL_CHAIN(base) GC_print_callers(((oh *)(base))->oh_ci)
+#  define PRINT_CALL_CHAIN(base) GC_print_callers(mctx, ((oh *)(base))->oh_ci)
 #else
 #  define ADD_CALL_CHAIN(base, ra)
 #  define PRINT_CALL_CHAIN(base)
@@ -136,21 +136,21 @@ GC_INNER void *GC_debug_realloc_inner(void *p, size_t lb, GC_bool free_on_fail,
  * return 1 (true), even if the client does its part.  Return -1 if the
  * object with debug info has been marked as deallocated.
  */
-GC_INNER int GC_has_other_debug_info(ptr_t base);
+GC_INNER int GC_has_other_debug_info(struct mgc_arena *mctx, ptr_t base);
 
-GC_INNER void GC_add_smashed(ptr_t smashed);
+GC_INNER void GC_add_smashed(struct mgc_arena *mctx, ptr_t smashed);
 
 /*
  * Use `GC_err_printf()` and friends to print a description of the object
  * whose client-visible address is `p`, and which was smashed at memory
  * location pointed by `clobbered`.
  */
-GC_INNER void GC_print_smashed_obj(const char *msg, void *p, ptr_t clobbered);
+GC_INNER void GC_print_smashed_obj(struct mgc_arena *mctx, const char *msg, void *p, ptr_t clobbered);
 
 /* Print all objects on the list.  Clear the list. */
-GC_INNER void GC_print_all_smashed_proc(void);
+GC_INNER void GC_print_all_smashed_proc(struct mgc_arena *mctx);
 
-#  define GC_HAS_DEBUG_INFO(base) (GC_has_other_debug_info(base) > 0)
+#  define GC_HAS_DEBUG_INFO(base) (GC_has_other_debug_info(mctx, base) > 0)
 
 EXTERN_C_END
 
