@@ -66,12 +66,6 @@ GC_iterate_free_hblks_ctx(struct mgc_arena *mctx, GC_walk_free_blk_fn fn, void *
   }
 }
 
-GC_API void GC_CALL
-GC_iterate_free_hblks(GC_walk_free_blk_fn fn, void *client_data)
-{
-  GC_iterate_free_hblks_ctx(&GC_default_arena, fn, client_data);
-}
-
 /* Number of free bytes on each list.  Remains visible to `gcj`. */
 /* minigc: GC_free_bytes moved into mgc_arena. */
 

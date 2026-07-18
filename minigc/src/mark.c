@@ -38,16 +38,15 @@ GC_noop6(struct mgc_arena *mctx, word arg1, word arg2, word arg3, word arg4, wor
 #endif
 }
 
-GC_INNER void
-GC_noop1_ctx(struct mgc_arena *mctx, GC_word x)
-{
-  GC_noop_sink = x;
-}
+static volatile GC_word GC_noop_sink;
+#if CPP_PTRSZ > CPP_WORDSZ || defined(CPPCHECK)
+static volatile ptr_t GC_noop_sink_ptr;
+#endif
 
 GC_API void GC_CALL
 GC_noop1(GC_word x)
 {
-  GC_noop1_ctx(&GC_default_arena, x);
+  GC_noop_sink = x;
 }
 
 GC_API void GC_CALL
@@ -257,12 +256,6 @@ GC_set_mark_bit_ctx(struct mgc_arena *mctx, const void *p)
   }
 }
 
-GC_API void GC_CALL
-GC_set_mark_bit(const void *p)
-{
-  GC_set_mark_bit_ctx(&GC_default_arena, p);
-}
-
 GC_INNER void
 GC_clear_mark_bit_ctx(struct mgc_arena *mctx, const void *p)
 {
@@ -280,12 +273,6 @@ GC_clear_mark_bit_ctx(struct mgc_arena *mctx, const void *p)
   }
 }
 
-GC_API void GC_CALL
-GC_clear_mark_bit(const void *p)
-{
-  GC_clear_mark_bit_ctx(&GC_default_arena, p);
-}
-
 GC_INNER int
 GC_is_marked_ctx(struct mgc_arena *mctx, const void *p)
 {
@@ -294,12 +281,6 @@ GC_is_marked_ctx(struct mgc_arena *mctx, const void *p)
   size_t bit_no = MARK_BIT_NO((size_t)((ptr_t)p - (ptr_t)h), hhdr->hb_sz);
 
   return (int)mark_bit_from_hdr(hhdr, bit_no); /*< 0 or 1 */
-}
-
-GC_API int GC_CALL
-GC_is_marked(const void *p)
-{
-  return GC_is_marked_ctx(&GC_default_arena, p);
 }
 
 GC_INNER void
@@ -935,12 +916,6 @@ GC_push_all_ctx(struct mgc_arena *mctx, void *bottom, void *top)
       = GC_ms_push_all_ctx(mctx, bottom, top, GC_mark_stack_top, GC_mark_stack_limit);
 }
 
-GC_API void GC_CALL
-GC_push_all(void *bottom, void *top)
-{
-  GC_push_all_ctx(&GC_default_arena, bottom, top);
-}
-
 GC_INNER struct GC_ms_entry *
 GC_ms_push_all_ctx(struct mgc_arena *mctx, void *bottom, void *top, struct GC_ms_entry *mark_stack_top, struct GC_ms_entry *mark_stack_limit)
 {
@@ -959,12 +934,6 @@ GC_ms_push_all_ctx(struct mgc_arena *mctx, void *bottom, void *top, struct GC_ms
                               mark_stack_limit);
 }
 
-GC_API struct GC_ms_entry *GC_CALL
-GC_ms_push_all(void *bottom, void *top, struct GC_ms_entry *mark_stack_top, struct GC_ms_entry *mark_stack_limit)
-{
-  return GC_ms_push_all_ctx(&GC_default_arena, bottom, top, mark_stack_top, mark_stack_limit);
-}
-
 GC_INNER struct GC_ms_entry *
 GC_ms_push_obj_descr_ctx(struct mgc_arena *mctx, void *obj, GC_word descr, struct GC_ms_entry *mark_stack_top, struct GC_ms_entry *mark_stack_limit)
 {
@@ -977,24 +946,16 @@ GC_ms_push_obj_descr_ctx(struct mgc_arena *mctx, void *obj, GC_word descr, struc
   return mark_stack_top;
 }
 
-GC_API struct GC_ms_entry *GC_CALL
-GC_ms_push_obj_descr(void *obj, GC_word descr, struct GC_ms_entry *mark_stack_top, struct GC_ms_entry *mark_stack_limit)
+GC_INNER void
+GC_push_obj_descr_ctx(struct mgc_arena *mctx, void *obj, GC_word descr)
 {
-  return GC_ms_push_obj_descr_ctx(&GC_default_arena, obj, descr, mark_stack_top, mark_stack_limit);
-}
-
-GC_API void GC_CALL
-GC_push_obj_descr(void *obj, GC_word descr)
-{
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_mark_stack_top = GC_ms_push_obj_descr_ctx(mctx, obj, descr, GC_mark_stack_top,
                                            GC_mark_stack_limit);
 }
 
-GC_API void GC_CALL
-GC_push_conditional(void *bottom, void *top, int all)
+GC_INNER void
+GC_push_conditional_ctx(struct mgc_arena *mctx, void *bottom, void *top, int all)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   UNUSED_ARG(all);
   GC_push_all_ctx(mctx, bottom, top);
 }
@@ -1033,12 +994,6 @@ GC_mark_and_push_ctx(struct mgc_arena *mctx, void *obj, mse *mark_stack_top, mse
   }
   return GC_ms_push_contents_hdr(mctx, (ptr_t)obj, hhdr, mark_stack_top,
                                  mark_stack_limit, (ptr_t)src, TRUE);
-}
-
-GC_API struct GC_ms_entry *GC_CALL
-GC_mark_and_push(void *obj, mse *mark_stack_top, mse *mark_stack_limit, void **src)
-{
-  return GC_mark_and_push_ctx(&GC_default_arena, obj, mark_stack_top, mark_stack_limit, src);
 }
 
 GC_ATTR_NO_SANITIZE_ADDR
@@ -1179,12 +1134,6 @@ GC_push_all_eager_ctx(struct mgc_arena *mctx, void *bottom, void *top)
 /* minigc: re-establish the arena redirection (gc_arena.h). */
 #define GC_greatest_plausible_heap_addr (mctx->greatest_plausible_heap_addr)
 #define GC_least_plausible_heap_addr (mctx->least_plausible_heap_addr)
-}
-
-GC_API void GC_CALL
-GC_push_all_eager(void *bottom, void *top)
-{
-  GC_push_all_eager_ctx(&GC_default_arena, bottom, top);
 }
 
 #if !defined(NEED_FIXUP_POINTER) && !defined(NO_ALL_INTERIOR_POINTERS) && (!defined(STACK_NOT_SCANNED) || defined(IA64) || defined(THREADS) || (defined(EMSCRIPTEN) && defined(EMSCRIPTEN_ASYNCIFY)))

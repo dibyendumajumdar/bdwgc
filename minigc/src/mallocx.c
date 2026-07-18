@@ -38,10 +38,9 @@
 #ifdef GC_ATOMIC_UNCOLLECTABLE
 #endif
 
-GC_API int GC_CALL
-GC_get_kind_and_size(const void *p, size_t *psize)
+GC_INNER int
+GC_get_kind_and_size_ctx(struct mgc_arena *mctx, const void *p, size_t *psize)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   const hdr *hhdr = HDR(p);
 
   if (psize != NULL) {
@@ -65,12 +64,6 @@ GC_generic_or_special_malloc_ctx(struct mgc_arena *mctx, size_t lb, int kind)
   default:
     return GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */, 0);
   }
-}
-
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_generic_or_special_malloc(size_t lb, int kind)
-{
-  return GC_generic_or_special_malloc_ctx(&GC_default_arena, lb, kind);
 }
 
 GC_INNER void *
@@ -193,16 +186,9 @@ GC_realloc_ctx(struct mgc_arena *mctx, void *p, size_t lb)
 #undef cleared_p
 }
 
-GC_API void *GC_CALL
-GC_realloc(void *p, size_t lb)
+GC_INNER void *
+GC_reallocf_ctx(struct mgc_arena *mctx, void *p, size_t lb)
 {
-  return GC_realloc_ctx(&GC_default_arena, p, lb);
-}
-
-GC_API void *GC_CALL
-GC_reallocf(void *p, size_t lb)
-{
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   void *result = GC_realloc_ctx(mctx, p, lb);
 
 #ifndef IGNORE_FREE
@@ -213,25 +199,22 @@ GC_reallocf(void *p, size_t lb)
 }
 
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_generic_malloc_ignore_off_page(size_t lb, int kind)
+GC_INNER void *
+GC_generic_malloc_ignore_off_page_ctx(struct mgc_arena *mctx, size_t lb, int kind)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_generic_malloc_aligned(mctx, lb, kind, IGNORE_OFF_PAGE,
                                    0 /* `align_m1` */);
 }
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_malloc_ignore_off_page(size_t lb)
+GC_INNER void *
+GC_malloc_ignore_off_page_ctx(struct mgc_arena *mctx, size_t lb)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_generic_malloc_aligned(mctx, lb, NORMAL, IGNORE_OFF_PAGE, 0);
 }
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_malloc_atomic_ignore_off_page(size_t lb)
+GC_INNER void *
+GC_malloc_atomic_ignore_off_page_ctx(struct mgc_arena *mctx, size_t lb)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_generic_malloc_aligned(mctx, lb, PTRFREE, IGNORE_OFF_PAGE, 0);
 }
 
@@ -239,25 +222,22 @@ GC_malloc_atomic_ignore_off_page(size_t lb)
  * Increment `GC_bytes_allocd` from code that does not have direct access
  * to `GC_arrays`.
  */
-void GC_CALL
-GC_incr_bytes_allocd(size_t n)
+GC_INNER void
+GC_incr_bytes_allocd_ctx(struct mgc_arena *mctx, size_t n)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_bytes_allocd += n;
 }
 
 /* The same as `GC_incr_bytes_allocd` but for `GC_bytes_freed`. */
-void GC_CALL
-GC_incr_bytes_freed(size_t n)
+GC_INNER void
+GC_incr_bytes_freed_ctx(struct mgc_arena *mctx, size_t n)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_bytes_freed += n;
 }
 
-GC_API size_t GC_CALL
-GC_get_expl_freed_bytes_since_gc(void)
+GC_INNER size_t
+GC_get_expl_freed_bytes_since_gc_ctx(struct mgc_arena *mctx)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return (size_t)GC_bytes_freed;
 }
 
@@ -386,16 +366,9 @@ GC_generic_malloc_many_ctx(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
   (void)GC_clear_stack_ctx(mctx, NULL);
 }
 
-GC_API void GC_CALL
-GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
+GC_INNER void *
+GC_malloc_many_ctx(struct mgc_arena *mctx, size_t lb)
 {
-  GC_generic_malloc_many_ctx(&GC_default_arena, lb_adjusted, kind, result);
-}
-
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_malloc_many(size_t lb)
-{
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   void *result;
   size_t lg, lb_adjusted;
 
@@ -429,16 +402,9 @@ GC_memalign_ctx(struct mgc_arena *mctx, size_t align, size_t lb)
   return GC_malloc_kind_aligned_global(mctx, lb, NORMAL, align_m1);
 }
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_memalign(size_t align, size_t lb)
+GC_INNER int
+GC_posix_memalign_ctx(struct mgc_arena *mctx, void **memptr, size_t align, size_t lb)
 {
-  return GC_memalign_ctx(&GC_default_arena, align, lb);
-}
-
-GC_API int GC_CALL
-GC_posix_memalign(void **memptr, size_t align, size_t lb)
-{
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   void *p;
 
   /* Check alignment properly. */
@@ -455,20 +421,18 @@ GC_posix_memalign(void **memptr, size_t align, size_t lb)
 }
 
 #ifndef GC_NO_VALLOC
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_valloc(size_t lb)
+GC_INNER void *
+GC_valloc_ctx(struct mgc_arena *mctx, size_t lb)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if (UNLIKELY(!GC_is_initialized))
     GC_init_ctx(mctx);
   GC_ASSERT(GC_real_page_size != 0);
   return GC_memalign_ctx(mctx, GC_real_page_size, lb);
 }
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_pvalloc(size_t lb)
+GC_INNER void *
+GC_pvalloc_ctx(struct mgc_arena *mctx, size_t lb)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if (UNLIKELY(!GC_is_initialized))
     GC_init_ctx(mctx);
   GC_ASSERT(GC_real_page_size != 0);
@@ -477,10 +441,9 @@ GC_pvalloc(size_t lb)
 }
 #endif /* !GC_NO_VALLOC */
 
-GC_API GC_ATTR_MALLOC char *GC_CALL
-GC_strdup(const char *s)
+GC_INNER char *
+GC_strdup_ctx(struct mgc_arena *mctx, const char *s)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   /*
    * Implementation of a variant of `strdup()` that uses the collector
    * to allocate a copy of the string.
@@ -499,10 +462,9 @@ GC_strdup(const char *s)
   return copy;
 }
 
-GC_API GC_ATTR_MALLOC char *GC_CALL
-GC_strndup(const char *str, size_t size)
+GC_INNER char *
+GC_strndup_ctx(struct mgc_arena *mctx, const char *str, size_t size)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   char *copy;
   /* Note: `str` is expected to be non-`NULL`. */
   size_t len = strlen(str);
@@ -538,10 +500,9 @@ GC_wcsdup(const wchar_t *str)
 
 #endif /* GC_REQUIRE_WCSDUP */
 
-GC_API void *GC_CALL
-GC_malloc_stubborn(size_t lb)
+GC_INNER void *
+GC_malloc_stubborn_ctx(struct mgc_arena *mctx, size_t lb)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_malloc_ctx(mctx, lb);
 }
 

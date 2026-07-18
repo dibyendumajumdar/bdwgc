@@ -362,12 +362,6 @@ GC_apply_to_all_blocks_ctx(struct mgc_arena *mctx, GC_walk_hblk_fn fn, void *cli
   }
 }
 
-GC_API void GC_CALL
-GC_apply_to_all_blocks(GC_walk_hblk_fn fn, void *client_data)
-{
-  GC_apply_to_all_blocks_ctx(&GC_default_arena, fn, client_data);
-}
-
 GC_INNER struct hblk *
 GC_next_block(struct mgc_arena *mctx, const struct hblk *h, GC_bool allow_free)
 {

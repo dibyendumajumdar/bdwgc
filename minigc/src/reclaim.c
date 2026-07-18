@@ -178,7 +178,7 @@ GC_print_all_errors(struct mgc_arena *mctx)
 #    ifndef SKIP_LEAKED_OBJECTS_PRINTING
     GC_print_heap_obj(mctx, p);
 #    endif
-    GC_free(p);
+    GC_free_ctx(mctx, p);
   }
 #  endif
 
@@ -722,11 +722,9 @@ GC_do_enumerate_reachable_objects(struct mgc_arena *mctx, struct hblk *hbp,
   }
 }
 
-GC_API void GC_CALL
-GC_enumerate_reachable_objects_inner(GC_reachable_object_proc proc,
-                                     void *client_data)
+GC_INNER void
+GC_enumerate_reachable_objects_inner_ctx(struct mgc_arena *mctx, GC_reachable_object_proc proc, void *client_data)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   struct enumerate_reachable_s ed;
 
   GC_ASSERT(I_HOLD_READER_LOCK());

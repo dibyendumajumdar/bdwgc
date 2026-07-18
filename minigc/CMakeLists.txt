@@ -7,10 +7,19 @@ project(minigc_baseline C)
 
 set(BDWGC_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
+# The Phase A baseline builds unmodified upstream bdwgc sources from the
+# parent directory. It only exists inside a bdwgc checkout; a standalone
+# minigc repository skips it (the extracted tree below is self-contained).
+if(EXISTS "${BDWGC_ROOT}/alloc.c")
+  set(MINIGC_IN_BDWGC TRUE)
+endif()
+
+if(MINIGC_IN_BDWGC)
+
 # Core collector sources (design doc section 3).
 # Note: dbg_mlc.c is NOT part of the core; it is retained in Phase A only
 # because upstream gctest references the debug API unconditionally.
-set(MINIGC_SRCS
+  set(MINIGC_SRCS
     allchblk.c
     alloc.c
     blacklst.c
@@ -59,6 +68,7 @@ add_test(NAME gctest COMMAND gctest)
 add_executable(ondemand_test tests/ondemand_test.c)
 target_link_libraries(ondemand_test PRIVATE minigc)
 add_test(NAME ondemand_test COMMAND ondemand_test)
+endif() # MINIGC_IN_BDWGC
 
 # ------------------------------------------------- Phase B: extracted tree ---
 # Same collector extracted into minigc/src + minigc/include (see design doc
@@ -76,10 +86,20 @@ if(NOT MSVC)
     target_compile_options(minigc_extracted PRIVATE -Wall)
 endif()
 
+# The library owns no arena. compat/gc_compat.c is the optional
+# caller-side legacy GC_* layer (it owns the single arena gctest uses).
+add_library(minigc_compat STATIC compat/gc_compat.c)
+target_compile_definitions(minigc_compat
+    PRIVATE GC_DISABLE_INCREMENTAL NO_DEBUGGING DONT_USE_ATEXIT)
+target_link_libraries(minigc_compat PUBLIC minigc_extracted)
+if(NOT MSVC)
+    target_compile_options(minigc_compat PRIVATE -Wall)
+endif()
+
 # tests/gctest.c is upstream gctest minus the debug-allocator API calls.
 add_executable(gctest2 tests/gctest.c)
 target_compile_definitions(gctest2 PRIVATE NO_TYPED_TEST NO_DEBUGGING)
-target_link_libraries(gctest2 PRIVATE minigc_extracted)
+target_link_libraries(gctest2 PRIVATE minigc_compat)
 add_test(NAME gctest2 COMMAND gctest2)
 
 add_executable(ondemand_test2 tests/ondemand_test.c)

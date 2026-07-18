@@ -16,9 +16,6 @@
 
 #include "gc_ondemand.h"
 
-/* The arena behind the legacy parameterless GC_* API. */
-struct mgc_arena GC_default_arena;
-
 /*
  * Mirror of the static initializers that were deleted when the globals
  * moved into the arena.  All other fields want zero, which they have
@@ -153,11 +150,7 @@ mgc_arena_destroy(mgc_arena *arena)
 #endif
   }
   free(a->os_regions);
-  if (a == &GC_default_arena) {
-    memset(a, 0, sizeof(*a));
-  } else {
-    free(a);
-  }
+  free(a);
 }
 
 void *
@@ -199,4 +192,23 @@ mgc_arena_free_bytes(mgc_arena *a)
   struct mgc_arena *const mctx = (struct mgc_arena *)a;
 
   return GC_get_free_bytes_ctx(mctx);
+}
+
+size_t
+mgc_arena_collection_count(mgc_arena *a)
+{
+  struct mgc_arena *const mctx = (struct mgc_arena *)a;
+
+  return (size_t)GC_get_gc_no_ctx(mctx);
+}
+
+void
+mgc_arena_register_finalizer(mgc_arena *a, void *obj,
+                             void (*fn)(void *obj, void *client_data),
+                             void *client_data)
+{
+  struct mgc_arena *const mctx = (struct mgc_arena *)a;
+
+  GC_register_finalizer_no_order_ctx(mctx, obj, (GC_finalization_proc)fn,
+                                     client_data, NULL, NULL);
 }

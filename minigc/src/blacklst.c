@@ -245,12 +245,6 @@ GC_is_black_listed_ctx(struct mgc_arena *mctx, struct GC_hblk_s *h, size_t len)
   return NULL;
 }
 
-GC_API struct GC_hblk_s *GC_CALL
-GC_is_black_listed(struct GC_hblk_s *h, size_t len)
-{
-  return GC_is_black_listed_ctx(&GC_default_arena, h, len);
-}
-
 #ifndef NO_BLACK_LISTING
 /*
  * Return the number of black-listed blocks in a given range.  Used only

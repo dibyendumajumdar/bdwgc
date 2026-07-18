@@ -1,8 +1,8 @@
 # minigc: A Single-Threaded, On-Demand Conservative Mark-Sweep GC Extracted from bdwgc
 
-Status: Phases A, B, and C (all three stages, including complete
-`GC_ctx` elimination) done, verified on Linux/x86_64; Windows/macOS
-builds pending.
+Status: Phases A, B, and C (all four stages — the library is fully
+arena-only and owns no arena at all) done, verified on Linux/x86_64;
+Windows/macOS builds pending.
 Author: Dibyendu Majumdar (with Claude)
 Date: 2026-07-16
 
@@ -380,14 +380,57 @@ What replaced it, by call-path category:
    default arena. 309 internal functions take `struct mgc_arena *mctx`
    explicitly.
 
-Residual global state, by design: `GC_default_arena` (the arena behind
-the legacy API and OS-initiated events), process-wide facts (stack
-bottom, page size), and process-wide config/hooks (logging streams,
-warn/abort procs, `GC_dont_precollect`, the settable stop function).
+Residual global state after stage 3: `GC_default_arena` (the arena
+behind the legacy API and OS-initiated events), process-wide facts
+(stack bottom, page size), and process-wide config/hooks (logging
+streams, warn/abort procs, `GC_dont_precollect`, the settable stop
+function). Stage 4 removes `GC_default_arena` as well.
 
 Verification: full suite green with `-Wall`, zero warnings; multi-arena
 isolation reconfirmed; gctest timing at parity with the stage 2 tree
 measured back-to-back.
+
+### 8.7 Stage 4 — the library owns no arena (done)
+
+Design rule (per Dibyendu): all memory is always arena-based; if an
+implicit "default" arena is wanted, the *caller* maintains it, never the
+library. Changes:
+
+1. **Every remaining default-bound public function became a threaded
+   library function**: the 99 wrappers that bound `&GC_default_arena`
+   were mechanically converted to `NAME_ctx(mctx, ...)` cores, and the
+   50 thin wrappers from stage 3 were removed from the library sources.
+   `GC_default_arena` no longer exists; `nm` on the library shows no
+   arena symbol of any kind.
+2. **`compat/gc_compat.c`** (optional, not part of the library — CMake
+   target `minigc_compat`) provides the classic parameterless `GC_*`
+   API for programs like upstream `gctest`: ~140 one-line wrappers
+   forwarding to the `_ctx` functions with a `static struct mgc_arena
+   GC_the_arena` that this *caller-side* file owns.
+3. **`gc_ondemand.c` became an ordinary caller too**: in the extracted
+   build the parameterless `mgc_*` convenience API keeps its own
+   `mgc_arena_create()`d arena and forwards to `mgc_arena_*`. New arena
+   API: `mgc_arena_collection_count`, `mgc_arena_register_finalizer`
+   (and `mgc_register_finalizer` on the convenience layer).
+4. **Darwin dyld registration switched from push to pull**: the
+   add/remove-image callbacks (which cannot carry an arena) are gone;
+   `GC_register_dynamic_libraries` now walks `_dyld_image_count()` /
+   `_dyld_get_image_header(i)` at root-push time, exactly like the
+   `dl_iterate_phdr` path on Linux. (Untested until a macOS build.)
+5. `GC_noop1`'s sink moved out of the arena — it is an anti-optimization
+   device, not collector state.
+
+With the wrappers out of the library, the **linker became the definitive
+closure check**: any internal call still naming a wrapper fails to link.
+That caught two call sites the earlier textual passes had missed (calls
+on lines directly following `#endif`/`#ifdef`, which the rewriter's
+context classifier skipped) — both in dead-config branches until now.
+
+One behavioral note: `tests/ondemand_test.c` now tolerates the finalizer
+firing on the second collection. The doomed pointer can survive in dead
+stack frames below `main` (standard conservative-GC behavior; upstream
+tests collect repeatedly for the same reason); the previous single-collect
+pass depended on the legacy call path's incidental stack layout.
 
 ## 9. Risks and notes
 

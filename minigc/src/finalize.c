@@ -81,12 +81,6 @@ GC_push_finalizer_structures_ctx(struct mgc_arena *mctx)
   /* `GC_toggleref_arr` is pushed specially by `GC_mark_togglerefs`. */
 }
 
-GC_API void GC_CALL
-GC_push_finalizer_structures(void)
-{
-  GC_push_finalizer_structures_ctx(&GC_default_arena);
-}
-
 /*
  * Threshold of `log_size` to initiate full collection before growing
  * a hash table.
@@ -157,10 +151,9 @@ GC_grow_table(struct mgc_arena *mctx, struct hash_chain_entry ***table_ptr, unsi
   GC_dirty(new_table); /*< entire object */
 }
 
-GC_API int GC_CALL
-GC_register_disappearing_link(void **link)
+GC_INNER int
+GC_register_disappearing_link_ctx(struct mgc_arena *mctx, void **link)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   ptr_t base;
 
   base = (ptr_t)GC_base_ctx(mctx, link);
@@ -249,12 +242,6 @@ GC_general_register_disappearing_link_ctx(struct mgc_arena *mctx, void **link, c
   return GC_register_disappearing_link_inner(mctx, &GC_dl_hashtbl, link, obj, "dl");
 }
 
-GC_API int GC_CALL
-GC_general_register_disappearing_link(void **link, const void *obj)
-{
-  return GC_general_register_disappearing_link_ctx(&GC_default_arena, link, obj);
-}
-
 #    define FREE_DL_ENTRY(curr_dl) GC_free_ctx(mctx, curr_dl)
 
 /* Unregisters given `link` and returns the link entry to free. */
@@ -290,10 +277,9 @@ GC_unregister_disappearing_link_inner(struct mgc_arena *mctx, struct dl_hashtbl_
   return curr_dl;
 }
 
-GC_API int GC_CALL
-GC_unregister_disappearing_link(void **link)
+GC_INNER int
+GC_unregister_disappearing_link_ctx(struct mgc_arena *mctx, void **link)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   struct disappearing_link *curr_dl;
 
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0) {
@@ -488,10 +474,9 @@ ensure_toggleref_capacity(struct mgc_arena *mctx, size_t capacity_inc)
   return TRUE;
 }
 
-GC_API int GC_CALL
-GC_toggleref_add(void *obj, int is_strong_ref)
+GC_INNER int
+GC_toggleref_add_ctx(struct mgc_arena *mctx, void *obj, int is_strong_ref)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   int res = GC_SUCCESS;
 
   GC_ASSERT(NONNULL_ARG_NOT_NULL(obj));
@@ -542,20 +527,18 @@ GC_get_await_finalize_proc(void)
 }
 
 #  ifndef GC_LONG_REFS_NOT_NEEDED
-GC_API int GC_CALL
-GC_register_long_link(void **link, const void *obj)
+GC_INNER int
+GC_register_long_link_ctx(struct mgc_arena *mctx, void **link, const void *obj)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0 || !NONNULL_ARG_NOT_NULL(link))
     ABORT("Bad arg to GC_register_long_link");
   return GC_register_disappearing_link_inner(mctx, &GC_ll_hashtbl, link, obj,
                                              "long dl");
 }
 
-GC_API int GC_CALL
-GC_unregister_long_link(void **link)
+GC_INNER int
+GC_unregister_long_link_ctx(struct mgc_arena *mctx, void **link)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   struct disappearing_link *curr_dl;
 
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0) {
@@ -632,10 +615,9 @@ GC_move_disappearing_link_inner(struct mgc_arena *mctx, struct dl_hashtbl_s *dl_
   return GC_SUCCESS;
 }
 
-GC_API int GC_CALL
-GC_move_disappearing_link(void **link, void **new_link)
+GC_INNER int
+GC_move_disappearing_link_ctx(struct mgc_arena *mctx, void **link, void **new_link)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   int result;
 
   if ((ADDR(new_link) & (ALIGNMENT - 1)) != 0
@@ -652,10 +634,9 @@ GC_move_disappearing_link(void **link, void **new_link)
 }
 
 #    ifndef GC_LONG_REFS_NOT_NEEDED
-GC_API int GC_CALL
-GC_move_long_link(void **link, void **new_link)
+GC_INNER int
+GC_move_long_link_ctx(struct mgc_arena *mctx, void **link, void **new_link)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   int result;
 
   if ((ADDR(new_link) & (ALIGNMENT - 1)) != 0
@@ -893,38 +874,30 @@ GC_register_finalizer_inner(struct mgc_arena *mctx, void *obj, GC_finalization_p
   UNLOCK();
 }
 
-GC_API void GC_CALL
-GC_register_finalizer(void *obj, GC_finalization_proc fn, void *cd,
-                      GC_finalization_proc *ofn, void **ocd)
+GC_INNER void
+GC_register_finalizer_ctx(struct mgc_arena *mctx, void *obj, GC_finalization_proc fn, void *cd, GC_finalization_proc *ofn, void **ocd)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_normal_finalize_mark_proc);
 }
 
-GC_API void GC_CALL
-GC_register_finalizer_ignore_self(void *obj, GC_finalization_proc fn, void *cd,
-                                  GC_finalization_proc *ofn, void **ocd)
+GC_INNER void
+GC_register_finalizer_ignore_self_ctx(struct mgc_arena *mctx, void *obj, GC_finalization_proc fn, void *cd, GC_finalization_proc *ofn, void **ocd)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_ignore_self_finalize_mark_proc);
 }
 
-GC_API void GC_CALL
-GC_register_finalizer_no_order(void *obj, GC_finalization_proc fn, void *cd,
-                               GC_finalization_proc *ofn, void **ocd)
+GC_INNER void
+GC_register_finalizer_no_order_ctx(struct mgc_arena *mctx, void *obj, GC_finalization_proc fn, void *cd, GC_finalization_proc *ofn, void **ocd)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_null_finalize_mark_proc);
 }
 
-GC_API void GC_CALL
-GC_register_finalizer_unreachable(void *obj, GC_finalization_proc fn, void *cd,
-                                  GC_finalization_proc *ofn, void **ocd)
+GC_INNER void
+GC_register_finalizer_unreachable_ctx(struct mgc_arena *mctx, void *obj, GC_finalization_proc fn, void *cd, GC_finalization_proc *ofn, void **ocd)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_ASSERT(GC_java_finalization);
   GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_unreachable_finalize_mark_proc);
@@ -1237,10 +1210,9 @@ GC_enqueue_all_finalizers(struct mgc_arena *mctx)
 
 static int invoke_finalizers_internal(struct mgc_arena *mctx, GC_bool all);
 
-GC_API void GC_CALL
-GC_finalize_all(void)
+GC_INNER void
+GC_finalize_all_ctx(struct mgc_arena *mctx)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   for (;;) {
     LOCK();
     if (0 == GC_fo_entries) {
@@ -1261,19 +1233,17 @@ GC_finalize_all(void)
 
 #  endif /* !JAVA_FINALIZATION_NOT_NEEDED */
 
-GC_API void GC_CALL
-GC_set_interrupt_finalizers(unsigned value)
+GC_INNER void
+GC_set_interrupt_finalizers_ctx(struct mgc_arena *mctx, unsigned value)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   LOCK();
   GC_interrupt_finalizers = value;
   UNLOCK();
 }
 
-GC_API unsigned GC_CALL
-GC_get_interrupt_finalizers(void)
+GC_INNER unsigned
+GC_get_interrupt_finalizers_ctx(struct mgc_arena *mctx)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   unsigned value;
 
   READER_LOCK();
@@ -1292,23 +1262,11 @@ GC_should_invoke_finalizers_ctx(struct mgc_arena *mctx)
 #  endif /* !THREADS */
 }
 
-GC_API int GC_CALL
-GC_should_invoke_finalizers(void)
-{
-  return GC_should_invoke_finalizers_ctx(&GC_default_arena);
-}
-
 GC_INNER int
 GC_invoke_finalizers_ctx(struct mgc_arena *mctx)
 {
   GC_ASSERT(I_DONT_HOLD_LOCK());
   return invoke_finalizers_internal(mctx, FALSE);
-}
-
-GC_API int GC_CALL
-GC_invoke_finalizers(void)
-{
-  return GC_invoke_finalizers_ctx(&GC_default_arena);
 }
 
 static int

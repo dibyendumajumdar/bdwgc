@@ -39,6 +39,11 @@ size_t mgc_free_bytes(void);
 /* Number of completed collections since mgc_init(). */
 size_t mgc_collection_count(void);
 
+/* Register a finalizer to run (from mgc_collect) once obj is unreachable. */
+void mgc_register_finalizer(void *obj,
+                            void (*fn)(void *obj, void *client_data),
+                            void *client_data);
+
 /* ---- Phase C: arena API (extracted tree only) ---------------------- */
 
 /* An independent collector instance. All memory allocated from an arena
@@ -61,6 +66,12 @@ int mgc_arena_collect(mgc_arena *a);
 
 size_t mgc_arena_heap_size(mgc_arena *a);
 size_t mgc_arena_free_bytes(mgc_arena *a);
+size_t mgc_arena_collection_count(mgc_arena *a);
+
+/* Per-arena finalizer registration (runs from mgc_arena_collect). */
+void mgc_arena_register_finalizer(mgc_arena *a, void *obj,
+                                  void (*fn)(void *obj, void *client_data),
+                                  void *client_data);
 
 #ifdef __cplusplus
 }
