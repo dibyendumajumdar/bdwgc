@@ -54,15 +54,11 @@
 __thread unsigned char GC_cancel_disable_count = 0;
 #endif
 
-struct _GC_arrays GC_arrays /* `= { 0 }` */;
-
-GC_INNER unsigned GC_n_mark_procs = GC_RESERVED_MARK_PROCS;
-
-GC_INNER unsigned GC_n_kinds = GC_N_KINDS_INITIAL_VALUE;
+/* minigc: GC_arrays, GC_n_mark_procs, GC_n_kinds moved into mgc_arena. */
 
 ptr_t GC_stackbottom = NULL;
 
-int GC_dont_gc = FALSE;
+/* minigc: GC_dont_gc moved into mgc_arena. */
 
 int GC_dont_precollect = FALSE;
 
@@ -95,13 +91,7 @@ int GC_all_interior_pointers = 0;
 #  endif
 #endif
 
-#ifdef FINALIZE_ON_DEMAND
-int GC_finalize_on_demand = 1;
-#else
-int GC_finalize_on_demand = 0;
-#endif
-
-int GC_java_finalization = 0;
+/* minigc: GC_finalize_on_demand, GC_java_finalization moved into mgc_arena. */
 
 /* All accesses to it should be synchronized to avoid data race. */
 GC_finalizer_notifier_proc GC_finalizer_notifier
@@ -735,6 +725,8 @@ GC_parse_mem_size_arg(const char *str)
 GC_API void GC_CALL
 GC_init(void)
 {
+  GC_arena_set_defaults(GC_ctx); /*< minigc: per-arena defaults */
+
   word initial_heap_sz;
   IF_CANCEL(int cancel_state;)
 

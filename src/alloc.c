@@ -55,9 +55,7 @@
  */
 
 /* Number of bytes not intended to be collected. */
-word GC_non_gc_bytes = 0;
-
-word GC_gc_no = 0;
+/* minigc: GC_non_gc_bytes, GC_gc_no moved into mgc_arena. */
 
 #ifndef NO_CLOCK
 
@@ -134,18 +132,10 @@ GC_is_incremental_mode(void)
 }
 
 
-#ifdef GC_FULL_FREQ
-int GC_full_freq = GC_FULL_FREQ;
-#else
-/*
- * Every `GC_full_freq + 1` collection is a full collection, whether we
- * need it or not.
- */
-int GC_full_freq = 19;
-#endif
+/* minigc: GC_full_freq moved into mgc_arena. */
 
 
-STATIC GC_bool GC_disable_automatic_collection = FALSE;
+/* minigc: GC_disable_automatic_collection moved into mgc_arena. */
 
 GC_API void GC_CALL
 GC_set_disable_automatic_collection(int value)
@@ -200,17 +190,9 @@ GC_get_dont_add_byte_at_end(void)
 
 /* Some more variables. */
 
-#ifdef GC_DONT_EXPAND
-int GC_dont_expand = TRUE;
-#else
-int GC_dont_expand = FALSE;
-#endif
+/* minigc: GC_dont_expand moved into mgc_arena. */
 
-#ifdef GC_FREE_SPACE_DIVISOR
-word GC_free_space_divisor = GC_FREE_SPACE_DIVISOR; /*< must be positive */
-#else
-word GC_free_space_divisor = 3;
-#endif
+/* minigc: GC_free_space_divisor moved into mgc_arena. */
 
 GC_INNER int GC_CALLBACK
 GC_never_stop_func(void)
@@ -218,15 +200,7 @@ GC_never_stop_func(void)
   return FALSE;
 }
 
-#ifdef GC_TIME_LIMIT
-/*
- * We try to keep pause times from exceeding this by much.
- * In milliseconds.
- */
-unsigned long GC_time_limit = GC_TIME_LIMIT;
-#else
-unsigned long GC_time_limit = 15;
-#endif
+/* minigc: GC_time_limit moved into mgc_arena. */
 
 #ifndef NO_CLOCK
 /*
@@ -234,7 +208,7 @@ unsigned long GC_time_limit = 15;
  * Not updated by `GC_set_time_limit()`.
  * Ignored if the value of `GC_time_limit` is `GC_TIME_UNLIMITED`.
  */
-STATIC unsigned long GC_time_lim_nsec = 0;
+/* minigc: GC_time_lim_nsec moved into mgc_arena. */
 
 #  define TV_NSEC_LIMIT (1000UL * 1000) /*< amount of nanoseconds in 1 ms */
 
@@ -285,7 +259,7 @@ GC_get_stop_func(void)
 
 
 /* The lowest value returned by `min_bytes_allocd()`. */
-static size_t min_bytes_allocd_minimum = 1;
+/* minigc: min_bytes_allocd_minimum moved into mgc_arena. */
 
 GC_API void GC_CALL
 GC_set_min_bytes_allocd(size_t value)
@@ -407,7 +381,7 @@ GC_start_incremental_collection(void)
 GC_INNER GC_bool
 GC_should_collect(void)
 {
-  static word last_min_bytes_allocd, last_gc_no;
+  /* minigc: last_min_bytes_allocd, last_gc_no are mgc_arena fields. */
 
   GC_ASSERT(I_HOLD_LOCK());
   if (last_gc_no != GC_gc_no) {
@@ -650,7 +624,7 @@ GC_try_to_collect_inner(GC_stop_func stop_func)
  * since otherwise we allocate too much during garbage collection, and
  * the cleanup gets expensive.
  */
-STATIC unsigned GC_rate = GC_RATE;
+/* minigc: GC_rate moved into mgc_arena. */
 
 GC_API void GC_CALL
 GC_set_rate(int value)
@@ -675,7 +649,7 @@ GC_get_rate(void)
  * A value of 1 means that we finish the second time, no matter how long
  * it takes.  Does not count the initial root scan for a full collection.
  */
-static int max_prior_attempts = MAX_PRIOR_ATTEMPTS;
+/* minigc: max_prior_attempts moved into mgc_arena. */
 
 GC_API void GC_CALL
 GC_set_max_prior_attempts(int value)
@@ -1278,6 +1252,7 @@ GC_os_get_mem(size_t bytes)
   if (UNLIKELY(NULL == space))
     return NULL;
   GC_our_mem_bytes += bytes;
+  GC_arena_note_region(space, bytes); /*< minigc: for mgc_arena_destroy */
   GC_VERBOSE_LOG_PRINTF("Got %lu bytes from OS\n", (unsigned long)bytes);
   return space;
 }
@@ -1413,10 +1388,9 @@ GC_add_to_heap(struct hblk *h, size_t sz)
 }
 
 
-void *GC_least_plausible_heap_addr = MAKE_CPTR(GC_WORD_MAX);
-void *GC_greatest_plausible_heap_addr = NULL;
+/* minigc: plausible heap bounds moved into mgc_arena. */
 
-STATIC word GC_max_heapsize = 0;
+/* minigc: GC_max_heapsize moved into mgc_arena. */
 
 GC_API void GC_CALL
 GC_set_max_heap_size(GC_word n)
@@ -1424,7 +1398,7 @@ GC_set_max_heap_size(GC_word n)
   GC_max_heapsize = n;
 }
 
-word GC_max_retries = 0;
+/* minigc: GC_max_retries moved into mgc_arena. */
 
 GC_INNER void
 GC_scratch_recycle_inner(void *ptr, size_t sz)
@@ -1552,11 +1526,7 @@ GC_expand_hp(size_t bytes)
  * which triggers the collection instead heap expansion.  Has no effect
  * in the incremental mode.
  */
-#ifdef GC_ALLOCD_BYTES_PER_FINALIZER
-STATIC word GC_allocd_bytes_per_finalizer = GC_ALLOCD_BYTES_PER_FINALIZER;
-#else
-STATIC word GC_allocd_bytes_per_finalizer = 10000;
-#endif
+/* minigc: GC_allocd_bytes_per_finalizer moved into mgc_arena. */
 
 GC_API void GC_CALL
 GC_set_allocd_bytes_per_finalizer(GC_word value)
@@ -1573,7 +1543,7 @@ GC_get_allocd_bytes_per_finalizer(void)
 GC_INNER GC_bool
 GC_collect_or_expand(word needed_blocks, unsigned flags, GC_bool retry)
 {
-  static word last_fo_entries, last_bytes_finalized;
+  /* minigc: last_fo_entries, last_bytes_finalized are mgc_arena fields. */
 
   GC_bool gc_not_stopped = TRUE;
   word blocks_to_get;

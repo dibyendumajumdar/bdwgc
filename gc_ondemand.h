@@ -39,6 +39,29 @@ size_t mgc_free_bytes(void);
 /* Number of completed collections since mgc_init(). */
 size_t mgc_collection_count(void);
 
+/* ---- Phase C: arena API (extracted tree only) ---------------------- */
+
+/* An independent collector instance. All memory allocated from an arena
+   belongs to it; collecting one arena does not disturb another.
+   Cross-arena pointers are NOT traced. Single-threaded use only. */
+typedef struct mgc_arena mgc_arena;
+
+/* Create an arena (collection disabled: on-demand only). NULL on OOM. */
+mgc_arena *mgc_arena_create(void);
+
+/* Return all the arena's memory to the OS without collecting, and free
+   the arena itself. No finalizers run. */
+void mgc_arena_destroy(mgc_arena *a);
+
+void *mgc_arena_alloc(mgc_arena *a, size_t size);
+void *mgc_arena_alloc_atomic(mgc_arena *a, size_t size);
+
+/* Mark-sweep this arena now; runs its ready finalizers (returns count). */
+int mgc_arena_collect(mgc_arena *a);
+
+size_t mgc_arena_heap_size(mgc_arena *a);
+size_t mgc_arena_free_bytes(mgc_arena *a);
+
 #ifdef __cplusplus
 }
 #endif

@@ -86,3 +86,8 @@ add_executable(ondemand_test2 tests/ondemand_test.c)
 target_compile_definitions(ondemand_test2 PRIVATE MINIGC_EXTRACTED)
 target_link_libraries(ondemand_test2 PRIVATE minigc_extracted)
 add_test(NAME ondemand_test2 COMMAND ondemand_test2)
+
+# Phase C: multiple independent arenas (see design doc section 8).
+add_executable(arena_test tests/arena_test.c)
+target_link_libraries(arena_test PRIVATE minigc_extracted)
+add_test(NAME arena_test COMMAND arena_test)
