@@ -3323,6 +3323,18 @@ GC_INNER void * GC_pre_incr_ctx(struct mgc_arena *mctx, void **p, ptrdiff_t how_
 GC_INNER void * GC_post_incr_ctx(struct mgc_arena *mctx, void **p, ptrdiff_t how_much);
 GC_INNER void GC_enumerate_reachable_objects_inner_ctx(struct mgc_arena *mctx, GC_reachable_object_proc proc, void *client_data);
 
+GC_INNER void GC_set_no_dls_ctx(struct mgc_arena *mctx, int value);
+GC_INNER int GC_get_no_dls_ctx(struct mgc_arena *mctx);
+
+#ifdef GC_ATOMIC_UNCOLLECTABLE
+GC_INNER void *GC_malloc_atomic_uncollectable_ctx(struct mgc_arena *mctx,
+                                                  size_t lb);
+#endif
+#ifdef GC_REQUIRE_WCSDUP
+GC_INNER wchar_t *GC_wcsdup_ctx(struct mgc_arena *mctx, const wchar_t *str);
+#endif
+GC_INNER void GC_win32_free_heap_ctx(struct mgc_arena *mctx);
+
 #include "gc_arena.h" /*< minigc: arena state redirection */
 
 #endif /* GC_PRIVATE_H */

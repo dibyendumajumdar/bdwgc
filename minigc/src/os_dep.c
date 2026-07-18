@@ -1708,8 +1708,8 @@ GC_get_mem(struct mgc_arena *mctx, size_t bytes)
 #endif
 
 #if (defined(ANY_MSWIN) || defined(MSWIN_XBOX1)) && !defined(GC_NO_DEINIT)
-GC_API void GC_CALL
-GC_win32_free_heap(void)
+GC_INNER void
+GC_win32_free_heap_ctx(struct mgc_arena *mctx)
 {
 #  if defined(USE_WINALLOC) && !defined(REDIRECT_MALLOC)
   GC_free_malloc_heap_list(mctx);
@@ -2210,6 +2210,10 @@ uffdwp_write_protect(struct mgc_arena *mctx, void *start, size_t len, GC_bool al
 #    define UFFDWP_MSG_BATCH_SIZE 8
 #  endif
 
+/* minigc: dead code on all supported configurations (UFFDWP_VDB is never
+   defined; incremental collection is removed).  Kept only because the
+   surrounding block was outside the unifdef macro set; candidates for
+   deletion. */
 /* The monitor thread that processes `userfaultfd` write-protect events. */
 static void *
 uffdwp_monitor_thread(void *arg)
@@ -2714,7 +2718,7 @@ GC_print_callers(struct mgc_arena *mctx, struct callinfo info[NFRAMES])
       GC_err_printf("\t\t%s\n", name);
 #  if defined(GC_HAVE_BUILTIN_BACKTRACE) && !defined(GC_BACKTRACE_SYMBOLS_BROKEN) && defined(FUNCPTR_IS_DATAPTR)
       if (sym_name != NULL) {
-        /* May call `GC_free()`, `GC_debug_free()`; that is OK. */
+        /* May call `GC_free_ctx(mctx, )`, `GC_debug_free()`; that is OK. */
         free(sym_name);
       }
 #  endif

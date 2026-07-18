@@ -24,7 +24,7 @@
  */
 
 /* Register dynamic library data segments. */
-int GC_no_dls = 0;
+/* minigc: GC_no_dls moved into mgc_arena (per-arena root policy). */
 
 #if !defined(NO_DEBUGGING) || defined(GC_ASSERTIONS)
 GC_INNER word

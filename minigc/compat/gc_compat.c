@@ -1018,3 +1018,39 @@ GC_enumerate_reachable_objects_inner(GC_reachable_object_proc proc, void *client
 {
   GC_enumerate_reachable_objects_inner_ctx(&GC_the_arena, proc, client_data);
 }
+
+GC_API void GC_CALL
+GC_set_no_dls(int value)
+{
+  GC_set_no_dls_ctx(&GC_the_arena, value);
+}
+
+GC_API int GC_CALL
+GC_get_no_dls(void)
+{
+  return GC_get_no_dls_ctx(&GC_the_arena);
+}
+
+#ifdef GC_ATOMIC_UNCOLLECTABLE
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_atomic_uncollectable(size_t lb)
+{
+  return GC_malloc_atomic_uncollectable_ctx(&GC_the_arena, lb);
+}
+#endif
+
+#ifdef GC_REQUIRE_WCSDUP
+GC_API GC_ATTR_MALLOC wchar_t *GC_CALL
+GC_wcsdup(const wchar_t *str)
+{
+  return GC_wcsdup_ctx(&GC_the_arena, str);
+}
+#endif
+
+#if (defined(ANY_MSWIN) || defined(MSWIN_XBOX1)) && !defined(GC_NO_DEINIT)
+GC_API void GC_CALL
+GC_win32_free_heap(void)
+{
+  GC_win32_free_heap_ctx(&GC_the_arena);
+}
+#endif

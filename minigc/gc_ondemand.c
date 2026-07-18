@@ -15,10 +15,15 @@
 
 static mgc_arena *mgc_default_arena;
 
+/* Idempotent: calling mgc_init() again is a no-op — the active heap is
+   kept and nothing leaks.  There is deliberately no reinitialization
+   lifecycle on the convenience layer; use mgc_arena_create/destroy for
+   explicit lifetimes. */
 void
 mgc_init(void)
 {
-  mgc_default_arena = mgc_arena_create();
+  if (NULL == mgc_default_arena)
+    mgc_default_arena = mgc_arena_create(NULL);
 }
 
 void *
@@ -39,11 +44,11 @@ mgc_collect(void)
   return mgc_arena_collect(mgc_default_arena);
 }
 
-void
+int
 mgc_register_finalizer(void *obj, void (*fn)(void *obj, void *client_data),
                        void *client_data)
 {
-  mgc_arena_register_finalizer(mgc_default_arena, obj, fn, client_data);
+  return mgc_arena_register_finalizer(mgc_default_arena, obj, fn, client_data);
 }
 
 size_t
@@ -102,12 +107,15 @@ mgc_collect(void)
   return GC_invoke_finalizers();
 }
 
-void
+int
 mgc_register_finalizer(void *obj, void (*fn)(void *obj, void *client_data),
                        void *client_data)
 {
+  if (GC_base(obj) != obj)
+    return -1;
   GC_register_finalizer_no_order(obj, (GC_finalization_proc)fn, client_data,
                                  NULL, NULL);
+  return 0;
 }
 
 size_t

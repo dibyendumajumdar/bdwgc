@@ -464,8 +464,8 @@ GC_malloc_uncollectable_ctx(struct mgc_arena *mctx, size_t lb)
 }
 
 #ifdef GC_ATOMIC_UNCOLLECTABLE
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_malloc_atomic_uncollectable(size_t lb)
+GC_INNER void *
+GC_malloc_atomic_uncollectable_ctx(struct mgc_arena *mctx, size_t lb)
 {
   return GC_generic_malloc_uncollectable_ctx(mctx, lb, AUNCOLLECTABLE);
 }
