@@ -319,3 +319,109 @@ those two high-priority findings, exposing or redefining explicit-root support,
 and correcting the destruction comment should complete the response at the API
 level. Real MSVC and MinGW build-and-test runs remain the final platform
 acceptance step.
+
+---
+
+# Third review after second-round fixes
+
+Date: 2026-07-18
+
+## Scope
+
+This follow-up checked the changes made in response to the second review. It
+examined the Windows callback repair, null finalizer validation, the new public
+arena root API and tests, and the corrected destruction documentation. The
+extracted sources, compatibility layer, and updated tests were syntax-checked
+with MSVC 19.40.
+
+## Summary
+
+All four direct second-review findings were addressed. The Windows `mctx`
+compiler error is fixed, null finalizer objects are rejected and tested,
+arena-scoped root operations are now public, and the destruction comment
+describes both finalizer policies.
+
+One correctness issue remains in the new root API on Windows: root registration
+merges adjacent or overlapping ranges, but removal cannot necessarily undo an
+individual registration after that merge.
+
+## Status of second-review findings
+
+### R2-1: Windows `mctx` compilation error — resolved
+
+`GC_win32_MessageBoxA` is process-wide again and no longer takes an unused
+arena argument. Its call from `GC_default_on_abort` now compiles without an
+undeclared context.
+
+### R2-2: null finalizer target — resolved
+
+Both arena and Phase A convenience implementations reject null before querying
+the allocation base. `arena_test` and `ondemand_test` cover the behavior.
+
+### R2-3: explicit roots unavailable — implemented, with one remaining defect
+
+`mgc_arena_add_roots` and `mgc_arena_remove_roots` expose arena-scoped root
+ranges. The test suite covers static-root exclusion, explicit retention, and
+collection following removal for a single range.
+
+The Windows interval-merging behavior prevents the remove operation from
+reliably undoing a prior add when registrations overlap or are adjacent. This
+is recorded as the third-review finding below.
+
+### R2-4: stale destruction documentation — resolved
+
+The public comment now documents both the default drop policy and the opt-in
+run-finalizers policy.
+
+## Third-review finding
+
+### 1. High: removing an added root range can fail on Windows
+
+`mgc_arena_add_roots` and `mgc_arena_remove_roots` directly forward to the
+collector's existing root-table operations. Under `ANY_MSWIN`, addition merges
+overlapping and adjacent intervals. Removal, however, deletes a stored interval
+only when that entire stored interval is contained within the requested removal
+range.
+
+For example:
+
+1. Add `[a, b)`.
+2. Add adjacent `[b, c)`.
+3. Windows stores the merged interval `[a, c)`.
+4. Remove `[a, b)`.
+5. The stored `[a, c)` is not contained in `[a, b)`, so nothing is removed.
+
+The same problem occurs for overlapping registrations. As a result, the public
+API does not guarantee that passing the original range to
+`mgc_arena_remove_roots` reverses the corresponding add. A caller can retain
+objects indefinitely despite unregistering the range that held their pointers.
+
+Recommended resolution: maintain caller registrations separately from the
+collector's merged scan intervals, using reference-counted or reconstructed
+intervals, or explicitly forbid overlapping and adjacent registrations and
+return an error when that contract would be violated. The former provides the
+more conventional add/remove semantics.
+
+Add Windows-focused tests covering two adjacent ranges and two overlapping
+ranges, removing each registration independently and checking retention after
+each operation.
+
+## Verification
+
+An MSVC 19.40 syntax check now succeeds across all extracted sources,
+`compat/gc_compat.c`, `arena_test.c`, and `ondemand_test.c`. The remaining
+diagnostics are pre-existing CRT deprecation warnings for functions including
+`getenv` and `_vsnprintf`.
+
+This was not a complete CMake compile, link, and test run. The Visual Studio
+generator did not discover its compiler in the current shell, while a Ninja
+configuration stalled during CMake's compiler checks. Missing wrappers,
+unresolved symbols, and runtime behavior therefore still require a normal
+Windows build.
+
+## Third-review conclusion
+
+The second-review response is substantially correct and restores MSVC syntax
+compilation. The remaining root-interval issue should be resolved before the
+new add/remove API is treated as reliable on Windows. After that, full MSVC and
+MinGW build-and-test runs remain the outstanding platform acceptance work.
