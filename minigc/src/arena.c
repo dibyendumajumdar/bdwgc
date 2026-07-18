@@ -203,6 +203,22 @@ mgc_arena_free_bytes(mgc_arena *a)
   return GC_get_free_bytes_ctx(mctx);
 }
 
+void
+mgc_arena_add_roots(mgc_arena *a, void *lo, void *hi)
+{
+  struct mgc_arena *const mctx = (struct mgc_arena *)a;
+
+  GC_add_roots_ctx(mctx, lo, hi);
+}
+
+void
+mgc_arena_remove_roots(mgc_arena *a, void *lo, void *hi)
+{
+  struct mgc_arena *const mctx = (struct mgc_arena *)a;
+
+  GC_remove_roots_ctx(mctx, lo, hi);
+}
+
 size_t
 mgc_arena_collection_count(mgc_arena *a)
 {
@@ -219,9 +235,9 @@ mgc_arena_register_finalizer(mgc_arena *a, void *obj,
   struct mgc_arena *const mctx = (struct mgc_arena *)a;
 
   /* The object must be the base address of an allocation owned by THIS
-     arena: interior pointers, foreign arenas' objects, and non-GC
+     arena: NULL, interior pointers, foreign arenas' objects, and non-GC
      addresses are rejected (upstream enforced this only by assertion). */
-  if (GC_base_ctx(mctx, obj) != obj)
+  if (NULL == obj || GC_base_ctx(mctx, obj) != obj)
     return -1;
   GC_register_finalizer_no_order_ctx(mctx, obj, (GC_finalization_proc)fn,
                                      client_data, NULL, NULL);

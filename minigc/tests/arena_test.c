@@ -172,6 +172,8 @@ main(void)
           "interior pointer must be rejected");
     CHECK(mgc_arena_register_finalizer(A, not_gc, dummy_fin, NULL) == -1,
           "non-GC address must be rejected");
+    CHECK(mgc_arena_register_finalizer(A, NULL, dummy_fin, NULL) == -1,
+          "NULL object must be rejected");
     CHECK(mgc_arena_register_finalizer(A, objA, dummy_fin, NULL) == 0,
           "valid registration must succeed");
     CHECK(mgc_arena_register_finalizer(B, objB, dummy_fin, NULL) == 0,
@@ -205,6 +207,53 @@ main(void)
     CHECK(holder->value == 42, "holder must survive (it is A's live data)");
   }
 #endif /* !MINIGC_ASAN: fake stack frames defeat the scrubbing */
+
+  /* --- no_static_roots + explicit per-arena roots (review R2-3) --- */
+  {
+    static void *static_slot; /*< in the process's static data */
+    mgc_arena_options iso;
+    mgc_arena *C;
+
+    memset(&iso, 0, sizeof(iso));
+    iso.no_static_roots = 1;
+    C = mgc_arena_create(&iso);
+
+    /* A pointer held only in static data does NOT retain the object,
+       since this arena never scans static segments... */
+    xfin = 0;
+    static_slot = mgc_arena_alloc(C, 64);
+    CHECK(mgc_arena_register_finalizer(C, static_slot, count_xfin, NULL) == 0,
+          "registration (iso arena)");
+    scrub_stack();
+    (void)mgc_arena_collect(C);
+    if (xfin == 0) {
+      scrub_stack();
+      (void)mgc_arena_collect(C);
+    }
+    CHECK(xfin == 1, "no_static_roots: static pointer must not retain");
+    static_slot = NULL;
+
+    /* ...but an explicitly registered root range does. */
+    xfin = 0;
+    static_slot = mgc_arena_alloc(C, 64);
+    CHECK(mgc_arena_register_finalizer(C, static_slot, count_xfin, NULL) == 0,
+          "registration (rooted)");
+    mgc_arena_add_roots(C, &static_slot, (char *)&static_slot + sizeof(void *));
+    scrub_stack();
+    (void)mgc_arena_collect(C);
+    (void)mgc_arena_collect(C);
+    CHECK(xfin == 0, "explicit root must retain the object");
+    mgc_arena_remove_roots(C, &static_slot, (char *)&static_slot + sizeof(void *));
+    static_slot = NULL;
+    scrub_stack();
+    (void)mgc_arena_collect(C);
+    if (xfin == 0) {
+      scrub_stack();
+      (void)mgc_arena_collect(C);
+    }
+    CHECK(xfin == 1, "after root removal the object must be reclaimed");
+    mgc_arena_destroy(C);
+  }
 
   /* --- destroy-time finalizer policy (review F2) --- */
   {

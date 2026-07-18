@@ -640,7 +640,7 @@ GC_set_log_fd(int fd)
 
 #ifdef MSGBOX_ON_ERROR
 STATIC void
-GC_win32_MessageBoxA(struct mgc_arena *mctx, const char *msg, const char *caption, unsigned flags)
+GC_win32_MessageBoxA(const char *msg, const char *caption, unsigned flags)
 {
 #  ifndef DONT_USE_USER32_DLL
   /* Use static binding to `user32.dll` file. */
@@ -1508,7 +1508,7 @@ GC_default_on_abort(const char *msg)
   if (msg != NULL) {
 #  ifdef MSGBOX_ON_ERROR
     if (NULL == GETENV("GC_PROMPT_DISABLED")) {
-      GC_win32_MessageBoxA(mctx, msg, "Fatal error in GC", MB_ICONERROR | MB_OK);
+      GC_win32_MessageBoxA(msg, "Fatal error in GC", MB_ICONERROR | MB_OK);
     }
     /* Also duplicate `msg` to the collector log file. */
 #  endif

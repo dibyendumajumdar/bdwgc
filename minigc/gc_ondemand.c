@@ -111,7 +111,7 @@ int
 mgc_register_finalizer(void *obj, void (*fn)(void *obj, void *client_data),
                        void *client_data)
 {
-  if (GC_base(obj) != obj)
+  if (NULL == obj || GC_base(obj) != obj)
     return -1;
   GC_register_finalizer_no_order(obj, (GC_finalization_proc)fn, client_data,
                                  NULL, NULL);

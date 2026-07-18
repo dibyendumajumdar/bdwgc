@@ -71,9 +71,19 @@ typedef struct mgc_arena_options {
    opts may be NULL for defaults. Returns NULL on OOM. */
 mgc_arena *mgc_arena_create(const mgc_arena_options *opts);
 
-/* Return all the arena's memory to the OS without collecting, and free
-   the arena itself. No finalizers run. */
+/* Release the arena: every OS region it obtained is returned and the
+   arena itself is freed, without running a collection.  By default
+   outstanding finalizers are dropped; if the arena was created with
+   run_finalizers_on_destroy, they are all run first. */
 void mgc_arena_destroy(mgc_arena *a);
+
+/* Register/unregister [lo, hi) as a root range scanned (conservatively,
+   word-aligned) during this arena's collections.  The memory must
+   remain valid until removed or the arena is destroyed; it is the
+   mechanism for callers using no_static_roots to expose long-lived
+   embedding roots (e.g. a VM's global state). */
+void mgc_arena_add_roots(mgc_arena *a, void *lo, void *hi);
+void mgc_arena_remove_roots(mgc_arena *a, void *lo, void *hi);
 
 void *mgc_arena_alloc(mgc_arena *a, size_t size);
 void *mgc_arena_alloc_atomic(mgc_arena *a, size_t size);
@@ -87,8 +97,8 @@ size_t mgc_arena_collection_count(mgc_arena *a);
 
 /* Per-arena finalizer registration (runs from mgc_arena_collect).
    obj must be the base address of an allocation owned by arena a;
-   returns 0 on success, -1 if obj is an interior pointer, another
-   arena's object, or not a GC address at all. */
+   returns 0 on success, -1 if obj is NULL, an interior pointer,
+   another arena's object, or not a GC address at all. */
 int mgc_arena_register_finalizer(mgc_arena *a, void *obj,
                                  void (*fn)(void *obj, void *client_data),
                                  void *client_data);

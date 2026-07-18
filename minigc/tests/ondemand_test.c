@@ -103,6 +103,8 @@ main(void)
   register_doomed();
   make_garbage(1); /* perturb stack and registers */
   CHECK(finalized == 0, "finalizer must not run before collection");
+  CHECK(mgc_register_finalizer(NULL, on_finalize, NULL) == -1,
+        "NULL object must be rejected (review R2-2)");
 
   /* --- 2. explicit collection reclaims garbage --- */
   before = mgc_free_bytes();
