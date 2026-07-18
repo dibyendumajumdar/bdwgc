@@ -14,6 +14,14 @@
 
 #include "gc_ondemand.h"
 
+#if defined(_MSC_VER)
+#  define NOINLINE __declspec(noinline)
+#elif defined(__GNUC__)
+#  define NOINLINE __attribute__((noinline))
+#else
+#  define NOINLINE /* empty */
+#endif
+
 #define CHECK(cond, msg)                    \
   do {                                      \
     if (!(cond)) {                          \
@@ -74,13 +82,23 @@ dummy_fin(void *o, void *c)
   (void)c;
 }
 
+static void *static_slot; /*< in the process's static data */
+
+/* Allocate in C, register a counting finalizer, and store the only
+   reference in static_slot — all in this frame, which is dead by the
+   time the caller collects. */
+static NOINLINE void
+fill_static_slot(mgc_arena *c)
+{
+  static_slot = mgc_arena_alloc(c, 64);
+  CHECK(mgc_arena_register_finalizer(c, static_slot, count_xfin, NULL) == 0,
+        "registration (iso arena)");
+}
+
 /* Overwrite dead stack frames above the collector's scan point, so a
    stale copy of a dropped pointer cannot linger there (conservative
    scanning would otherwise treat it as a root indefinitely). */
-#if defined(__GNUC__)
-__attribute__((noinline))
-#endif
-static void
+static NOINLINE void
 scrub_stack(void)
 {
   volatile char buf[8192];
@@ -92,10 +110,7 @@ scrub_stack(void)
 
 /* Build A-object -> B-object reference in a separate frame; register the
    B object's finalizer in B; drop all direct references to it. */
-#if defined(__GNUC__)
-__attribute__((noinline))
-#endif
-static void
+static NOINLINE void
 make_cross_ref(struct node *holder, mgc_arena *b)
 {
   struct node *target = (struct node *)mgc_arena_alloc(b, sizeof(*target));
@@ -114,6 +129,14 @@ make_garbage(mgc_arena *a, size_t n)
   for (i = 0; i < n; i++)
     (void)mgc_arena_alloc(a, sizeof(struct node));
 }
+
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define MINIGC_ASAN 1
+#  endif
+#elif defined(__SANITIZE_ADDRESS__)
+#  define MINIGC_ASAN 1
+#endif
 
 int
 main(void)
@@ -180,13 +203,6 @@ main(void)
           "valid registration must succeed (B)");
   }
 
-#if defined(__has_feature)
-#  if __has_feature(address_sanitizer)
-#    define MINIGC_ASAN 1
-#  endif
-#elif defined(__SANITIZE_ADDRESS__)
-#  define MINIGC_ASAN 1
-#endif
 #ifndef MINIGC_ASAN
   /* --- cross-arena pointers are not traced (documented behavior):
      an arena-A object pointing at an arena-B object does not keep the
@@ -208,9 +224,33 @@ main(void)
   }
 #endif /* !MINIGC_ASAN: fake stack frames defeat the scrubbing */
 
+  /* --- root-ledger contract (review R3-1); no reachability asserts --- */
+  {
+    static char rr[4 * sizeof(void *)];
+    mgc_arena *C = mgc_arena_create(NULL);
+
+    CHECK(mgc_arena_add_roots(C, rr, rr + sizeof(void *)) == 0, "add");
+    CHECK(mgc_arena_add_roots(C, rr, rr + sizeof(void *)) == -1,
+          "duplicate registration must be rejected");
+    CHECK(mgc_arena_add_roots(C, rr + sizeof(void *), rr + 2 * sizeof(void *))
+              == -1,
+          "adjacent registration must be rejected");
+    CHECK(mgc_arena_add_roots(C, rr, rr) == -1, "empty range rejected");
+    CHECK(mgc_arena_add_roots(C, rr + 2 * sizeof(void *),
+                              rr + 4 * sizeof(void *)) == 0,
+          "disjoint non-adjacent add");
+    CHECK(mgc_arena_remove_roots(C, rr, rr + 2 * sizeof(void *)) == -1,
+          "removal of a never-added range must be rejected");
+    CHECK(mgc_arena_remove_roots(C, rr, rr + sizeof(void *)) == 0,
+          "exact removal must succeed");
+    CHECK(mgc_arena_remove_roots(C, rr, rr + sizeof(void *)) == -1,
+          "double removal must be rejected");
+    mgc_arena_destroy(C);
+  }
+
+#ifndef MINIGC_ASAN
   /* --- no_static_roots + explicit per-arena roots (review R2-3) --- */
   {
-    static void *static_slot; /*< in the process's static data */
     mgc_arena_options iso;
     mgc_arena *C;
 
@@ -219,11 +259,12 @@ main(void)
     C = mgc_arena_create(&iso);
 
     /* A pointer held only in static data does NOT retain the object,
-       since this arena never scans static segments... */
+       since this arena never scans static segments.  The allocation
+       happens in a dead frame: unoptimized builds (MSVC /Od) keep
+       expression temporaries in the caller's live frame, which is
+       legitimately scanned. */
     xfin = 0;
-    static_slot = mgc_arena_alloc(C, 64);
-    CHECK(mgc_arena_register_finalizer(C, static_slot, count_xfin, NULL) == 0,
-          "registration (iso arena)");
+    fill_static_slot(C);
     scrub_stack();
     (void)mgc_arena_collect(C);
     if (xfin == 0) {
@@ -235,15 +276,18 @@ main(void)
 
     /* ...but an explicitly registered root range does. */
     xfin = 0;
-    static_slot = mgc_arena_alloc(C, 64);
-    CHECK(mgc_arena_register_finalizer(C, static_slot, count_xfin, NULL) == 0,
-          "registration (rooted)");
-    mgc_arena_add_roots(C, &static_slot, (char *)&static_slot + sizeof(void *));
+    fill_static_slot(C);
+    CHECK(mgc_arena_add_roots(C, &static_slot,
+                              (char *)&static_slot + sizeof(void *)) == 0,
+          "add_roots");
     scrub_stack();
     (void)mgc_arena_collect(C);
     (void)mgc_arena_collect(C);
     CHECK(xfin == 0, "explicit root must retain the object");
-    mgc_arena_remove_roots(C, &static_slot, (char *)&static_slot + sizeof(void *));
+
+    CHECK(mgc_arena_remove_roots(C, &static_slot,
+                                 (char *)&static_slot + sizeof(void *)) == 0,
+          "exact removal must succeed");
     static_slot = NULL;
     scrub_stack();
     (void)mgc_arena_collect(C);
@@ -254,6 +298,7 @@ main(void)
     CHECK(xfin == 1, "after root removal the object must be reclaimed");
     mgc_arena_destroy(C);
   }
+#endif /* !MINIGC_ASAN */
 
   /* --- destroy-time finalizer policy (review F2) --- */
   {

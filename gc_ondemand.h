@@ -77,13 +77,19 @@ mgc_arena *mgc_arena_create(const mgc_arena_options *opts);
    run_finalizers_on_destroy, they are all run first. */
 void mgc_arena_destroy(mgc_arena *a);
 
-/* Register/unregister [lo, hi) as a root range scanned (conservatively,
+/* Register [lo, hi) as a root range scanned (conservatively,
    word-aligned) during this arena's collections.  The memory must
-   remain valid until removed or the arena is destroyed; it is the
+   remain valid until removed or the arena is destroyed; this is the
    mechanism for callers using no_static_roots to expose long-lived
-   embedding roots (e.g. a VM's global state). */
-void mgc_arena_add_roots(mgc_arena *a, void *lo, void *hi);
-void mgc_arena_remove_roots(mgc_arena *a, void *lo, void *hi);
+   embedding roots (e.g. a VM's global state).
+   Registrations must be disjoint and non-adjacent: add returns -1 for
+   an empty range or one that overlaps/touches an existing
+   registration (the collector merges adjacent intervals internally,
+   which would make individual removal impossible).  remove takes
+   exactly a previously added range and returns -1 otherwise.
+   Both return 0 on success. */
+int mgc_arena_add_roots(mgc_arena *a, void *lo, void *hi);
+int mgc_arena_remove_roots(mgc_arena *a, void *lo, void *hi);
 
 void *mgc_arena_alloc(mgc_arena *a, size_t size);
 void *mgc_arena_alloc_atomic(mgc_arena *a, size_t size);

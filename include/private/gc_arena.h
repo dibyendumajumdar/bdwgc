@@ -87,6 +87,10 @@ struct mgc_arena {
   struct mgc_os_region *os_regions;
   size_t n_os_regions;
   size_t cap_os_regions;
+  /* caller-registered root ranges (mgc_arena_add_roots ledger) */
+  struct mgc_os_region *caller_roots;
+  size_t n_caller_roots;
+  size_t cap_caller_roots;
 };
 
 /* minigc owns no arena: callers create arenas (mgc_arena_create or a
