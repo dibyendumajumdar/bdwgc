@@ -189,7 +189,7 @@ GC_new_hblk(struct mgc_arena *mctx, size_t lg, int kind)
 GC_API void GC_CALL
 GC_register_displacement(size_t offset)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   LOCK();
   GC_register_displacement_inner(mctx, offset);
   UNLOCK();

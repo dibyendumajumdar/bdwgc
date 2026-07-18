@@ -62,21 +62,21 @@
 GC_API void GC_CALL
 GC_start_performance_measurement(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_measure_performance = TRUE;
 }
 
 GC_API unsigned long GC_CALL
 GC_get_full_gc_total_time(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_full_gc_total_time;
 }
 
 GC_API unsigned long GC_CALL
 GC_get_full_gc_total_ns_frac(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   /* Note: the result type matches the type of `GC_timeval_s.tv_nsec`. */
   return GC_full_gc_total_ns_frac;
 }
@@ -84,7 +84,7 @@ GC_get_full_gc_total_ns_frac(void)
 GC_API unsigned long GC_CALL
 GC_get_stopped_mark_total_time(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_stopped_mark_total_time;
 }
 
@@ -99,7 +99,7 @@ GC_get_stopped_mark_total_time(void)
 GC_API unsigned long GC_CALL
 GC_get_avg_stopped_mark_time_ns(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   unsigned long total_time;
   unsigned divisor;
 
@@ -145,7 +145,7 @@ GC_is_incremental_mode(void)
 GC_API void GC_CALL
 GC_set_disable_automatic_collection(int value)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   LOCK();
   GC_disable_automatic_collection = value != 0;
   UNLOCK();
@@ -154,7 +154,7 @@ GC_set_disable_automatic_collection(int value)
 GC_API int GC_CALL
 GC_get_disable_automatic_collection(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   int value;
 
   READER_LOCK();
@@ -222,7 +222,7 @@ GC_never_stop_func(void)
 GC_API void GC_CALL
 GC_set_time_limit_tv(struct GC_timeval_s tv)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_ASSERT(tv.tv_ms <= GC_TIME_UNLIMITED);
   GC_ASSERT(tv.tv_nsec < TV_NSEC_LIMIT);
   GC_time_limit = tv.tv_ms;
@@ -232,7 +232,7 @@ GC_set_time_limit_tv(struct GC_timeval_s tv)
 GC_API struct GC_timeval_s GC_CALL
 GC_get_time_limit_tv(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   struct GC_timeval_s tv;
 
   tv.tv_ms = GC_time_limit;
@@ -273,7 +273,7 @@ GC_get_stop_func(void)
 GC_API void GC_CALL
 GC_set_min_bytes_allocd(size_t value)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_ASSERT(value > 0);
   min_bytes_allocd_minimum = value;
 }
@@ -281,7 +281,7 @@ GC_set_min_bytes_allocd(size_t value)
 GC_API size_t GC_CALL
 GC_get_min_bytes_allocd(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return min_bytes_allocd_minimum;
 }
 
@@ -640,7 +640,7 @@ GC_try_to_collect_inner(struct mgc_arena *mctx, GC_stop_func stop_func)
 GC_API void GC_CALL
 GC_set_rate(int value)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_ASSERT(value > 0);
   GC_rate = (unsigned)value;
 }
@@ -648,7 +648,7 @@ GC_set_rate(int value)
 GC_API int GC_CALL
 GC_get_rate(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return (int)GC_rate;
 }
 
@@ -667,7 +667,7 @@ GC_get_rate(void)
 GC_API void GC_CALL
 GC_set_max_prior_attempts(int value)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_ASSERT(value >= 0);
   max_prior_attempts = value;
 }
@@ -675,7 +675,7 @@ GC_set_max_prior_attempts(int value)
 GC_API int GC_CALL
 GC_get_max_prior_attempts(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return max_prior_attempts;
 }
 
@@ -731,11 +731,11 @@ GC_INNER void (*GC_print_all_smashed)(void) = 0;
 GC_API int GC_CALL
 GC_collect_a_little(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   int result;
 
   if (UNLIKELY(!GC_is_initialized))
-    GC_init();
+    GC_init_ctx(mctx);
   LOCK();
   /*
    * Note: if the collection is in progress, this may do marking (not
@@ -1170,7 +1170,7 @@ GC_try_to_collect_general(struct mgc_arena *mctx, GC_stop_func stop_func, GC_boo
   IF_CANCEL(int cancel_state;)
 
   if (UNLIKELY(!GC_is_initialized))
-    GC_init();
+    GC_init_ctx(mctx);
   if (GC_debugging_started)
     GC_print_all_smashed();
   GC_notify_or_invoke_finalizers(mctx);
@@ -1211,15 +1211,14 @@ GC_try_to_collect_general(struct mgc_arena *mctx, GC_stop_func stop_func, GC_boo
 GC_API int GC_CALL
 GC_try_to_collect(GC_stop_func stop_func)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_ASSERT(NONNULL_ARG_NOT_NULL(stop_func));
   return (int)GC_try_to_collect_general(mctx, stop_func, FALSE);
 }
 
-GC_API void GC_CALL
-GC_gcollect(void)
+GC_INNER void
+GC_gcollect_ctx(struct mgc_arena *mctx)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   /*
    * Zero is passed as stop_func to get `GC_default_stop_func` value
    * while holding the allocator lock (to prevent data race).
@@ -1230,9 +1229,15 @@ GC_gcollect(void)
 }
 
 GC_API void GC_CALL
+GC_gcollect(void)
+{
+  GC_gcollect_ctx(&GC_default_arena);
+}
+
+GC_API void GC_CALL
 GC_gcollect_and_unmap(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   /* Collect and force memory unmapping to OS. */
   (void)GC_try_to_collect_general(mctx, GC_never_stop_func, TRUE);
 }
@@ -1401,7 +1406,7 @@ GC_add_to_heap(struct mgc_arena *mctx, struct hblk *h, size_t sz)
      * Recycling may call `GC_add_to_heap()` again but should not cause
      * resizing of `GC_heap_sects`.
      */
-    GC_scratch_recycle_no_gww(old_heap_sects,
+    GC_scratch_recycle_no_gww(mctx, old_heap_sects,
                               old_capacity * sizeof(struct HeapSect));
   }
 }
@@ -1411,19 +1416,23 @@ GC_add_to_heap(struct mgc_arena *mctx, struct hblk *h, size_t sz)
 
 /* minigc: GC_max_heapsize moved into mgc_arena. */
 
+GC_INNER void
+GC_set_max_heap_size_ctx(struct mgc_arena *mctx, GC_word n)
+{
+  GC_max_heapsize = n;
+}
+
 GC_API void GC_CALL
 GC_set_max_heap_size(GC_word n)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
-  GC_max_heapsize = n;
+  GC_set_max_heap_size_ctx(&GC_default_arena, n);
 }
 
 /* minigc: GC_max_retries moved into mgc_arena. */
 
 GC_INNER void
-GC_scratch_recycle_inner(void *ptr, size_t sz)
+GC_scratch_recycle_inner(struct mgc_arena *mctx, void *ptr, size_t sz)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   size_t page_offset;
   size_t displ = 0;
   size_t recycled_bytes;
@@ -1510,7 +1519,7 @@ GC_expand_hp_inner(struct mgc_arena *mctx, word n)
 GC_API int GC_CALL
 GC_expand_hp(size_t bytes)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   size_t n_blocks = OBJ_SZ_TO_BLOCKS_CHECKED(bytes);
 #ifndef NO_WARN_HEAP_GROW_WHEN_GC_DISABLED
   word old_heapsize;
@@ -1518,7 +1527,7 @@ GC_expand_hp(size_t bytes)
   GC_bool result;
 
   if (UNLIKELY(!GC_is_initialized))
-    GC_init();
+    GC_init_ctx(mctx);
   LOCK();
 #ifndef NO_WARN_HEAP_GROW_WHEN_GC_DISABLED
   old_heapsize = GC_heapsize;
@@ -1553,14 +1562,14 @@ GC_expand_hp(size_t bytes)
 GC_API void GC_CALL
 GC_set_allocd_bytes_per_finalizer(GC_word value)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_allocd_bytes_per_finalizer = value;
 }
 
 GC_API GC_word GC_CALL
 GC_get_allocd_bytes_per_finalizer(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_allocd_bytes_per_finalizer;
 }
 

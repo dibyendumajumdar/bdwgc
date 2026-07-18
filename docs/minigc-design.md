@@ -1,7 +1,8 @@
 # minigc: A Single-Threaded, On-Demand Conservative Mark-Sweep GC Extracted from bdwgc
 
-Status: Phases A, B, and C (both stages) complete, verified on
-Linux/x86_64; Windows/macOS builds pending.
+Status: Phases A, B, and C (all three stages, including complete
+`GC_ctx` elimination) done, verified on Linux/x86_64; Windows/macOS
+builds pending.
 Author: Dibyendu Majumdar (with Claude)
 Date: 2026-07-16
 
@@ -344,6 +345,49 @@ consistency:
 Verification: the full suite (`gctest`, `ondemand_test`, `arena_test`)
 passes against the threaded tree with heap numbers identical to stage 1,
 compiled with `-Wall` and zero warnings.
+
+### 8.6 Stage 3 — complete `GC_ctx` elimination (done)
+
+The mutable current-arena global is gone; `nm` shows no `GC_ctx` symbol.
+What replaced it, by call-path category:
+
+1. **Collector-internal callbacks now carry the arena in their
+   signatures.** Typedefs changed: `GC_walk_hblk_fn` /
+   `GC_walk_free_blk_fn` (block walkers feeding `GC_reclaim_block` and
+   friends), `finalization_mark_proc`, `GC_with_callee_saves_func`
+   (stack-push and blocking callbacks), and the `GC_print_heap_obj`
+   hook. The `dl_iterate_phdr` callback receives the arena through its
+   client-data pointer (`struct GC_dynlib_cb_data`).
+2. **Public functions that the collector itself calls were split** into
+   a threaded `NAME_ctx(mctx, ...)` core plus a thin public wrapper
+   `NAME(...) = NAME_ctx(&GC_default_arena, ...)` — 45 splits, found by
+   two audits: internal call sites of binding-carrying public functions,
+   and a transitive-closure "leak" audit that detects any threaded body
+   still calling a default-arena wrapper (this caught alias-macro
+   indirections such as `GC_malloc_kind` -> `GC_malloc_kind_global`, and
+   `#if`-conditional signatures such as `GC_mark_and_push_stack` and
+   `GC_header_cache_miss` that the stage 2 sweep had missed).
+3. **Remaining public entry points bind `&GC_default_arena`**
+   (99 bindings): the legacy parameterless `GC_*` API *is defined* as
+   operating on the default arena. `GC_init` lazily initializes whichever
+   arena calls `GC_init_ctx`; `gctest` runs entirely on the default arena
+   unchanged.
+4. **The logging chain (`GC_printf` family, `GC_write`, `GC_err_puts`)
+   was un-threaded** — output streams are process-wide, not arena state.
+5. **`mgc_arena_*` no longer routes through the legacy API**: it calls
+   the threaded cores directly (`GC_malloc_ctx`, `GC_gcollect_ctx`,
+   `GC_invoke_finalizers_ctx`, ...), so arena operations never touch the
+   default arena. 309 internal functions take `struct mgc_arena *mctx`
+   explicitly.
+
+Residual global state, by design: `GC_default_arena` (the arena behind
+the legacy API and OS-initiated events), process-wide facts (stack
+bottom, page size), and process-wide config/hooks (logging streams,
+warn/abort procs, `GC_dont_precollect`, the settable stop function).
+
+Verification: full suite green with `-Wall`, zero warnings; multi-arena
+isolation reconfirmed; gctest timing at parity with the stage 2 tree
+measured back-to-back.
 
 ## 9. Risks and notes
 

@@ -90,13 +90,15 @@ typedef struct hce {
  * `GC_all_interior_pointers` is set and `p` is in fact a valid object
  * pointer.  Never returns a pointer to a free `hblk`.
  */
-GC_INNER hdr *GC_header_cache_miss(ptr_t p, hdr_cache_entry *hce,
+GC_INNER hdr *GC_header_cache_miss(struct mgc_arena *mctx, ptr_t p,
+                                   hdr_cache_entry *hce,
                                    ptr_t source);
 
-#  define HEADER_CACHE_MISS(p, hce, source) GC_header_cache_miss(p, hce, source)
+#  define HEADER_CACHE_MISS(p, hce, source) GC_header_cache_miss(mctx, p, hce, source)
 #else
-GC_INNER hdr *GC_header_cache_miss(ptr_t p, hdr_cache_entry *hce);
-#  define HEADER_CACHE_MISS(p, hce, source) GC_header_cache_miss(p, hce)
+GC_INNER hdr *GC_header_cache_miss(struct mgc_arena *mctx, ptr_t p,
+                                   hdr_cache_entry *hce);
+#  define HEADER_CACHE_MISS(p, hce, source) GC_header_cache_miss(mctx, p, hce)
 #endif
 
 /*

@@ -97,7 +97,7 @@ GC_ms_push_obj_hdr(struct mgc_arena *mctx, ptr_t obj, const hdr *hhdr, mse *mark
 
 #ifdef ENABLE_TRACE
 #  define TRACE(source, cmd) if (GC_trace_ptr != NULL && (ptr_t)(source) == GC_trace_ptr) cmd
-#  define TRACE_TARGET(target, cmd) if (GC_trace_ptr != NULL && GC_is_heap_ptr(GC_trace_ptr) && (target) == *(ptr_t *)GC_trace_ptr) cmd
+#  define TRACE_TARGET(target, cmd) if (GC_trace_ptr != NULL && GC_is_heap_ptr_ctx(mctx, GC_trace_ptr) && (target) == *(ptr_t *)GC_trace_ptr) cmd
 #else
 #  define TRACE(source, cmd)
 #  define TRACE_TARGET(source, cmd)
@@ -221,9 +221,9 @@ GC_ms_push_contents_hdr(struct mgc_arena *mctx, ptr_t current, hdr *hhdr, mse *m
 }
 
 #if defined(PRINT_BLACK_LIST) || defined(KEEP_BACK_PTRS)
-#  define PUSH_ONE_CHECKED_STACK(p, source) GC_mark_and_push_stack(p, (ptr_t)(source))
+#  define PUSH_ONE_CHECKED_STACK(p, source) GC_mark_and_push_stack(mctx, p, (ptr_t)(source))
 #else
-#  define PUSH_ONE_CHECKED_STACK(p, source) GC_mark_and_push_stack(p)
+#  define PUSH_ONE_CHECKED_STACK(p, source) GC_mark_and_push_stack(mctx, p)
 #endif
 
 /*
@@ -245,7 +245,7 @@ GC_ms_push_contents_hdr(struct mgc_arena *mctx, ptr_t current, hdr *hhdr, mse *m
  * Same as `GC_PUSH_ONE_STACK`, but the interior pointers recognition as
  * for normal heap pointers.
  */
-#define GC_PUSH_ONE_HEAP(p, source, mark_stack_top) do { FIXUP_POINTER(p); if (ADDR_LT((ptr_t)GC_least_plausible_heap_addr, p) && ADDR_LT(p, (ptr_t)GC_greatest_plausible_heap_addr)) mark_stack_top = GC_mark_and_push( p, mark_stack_top, GC_mark_stack_limit, (void **)(source)); } while (0)
+#define GC_PUSH_ONE_HEAP(p, source, mark_stack_top) do { FIXUP_POINTER(p); if (ADDR_LT((ptr_t)GC_least_plausible_heap_addr, p) && ADDR_LT(p, (ptr_t)GC_greatest_plausible_heap_addr)) mark_stack_top = GC_mark_and_push_ctx(mctx, p, mark_stack_top, GC_mark_stack_limit, (void **)(source)); } while (0)
 
 /*
  * Mark objects pointed to by the regions described by mark stack entries

@@ -62,7 +62,7 @@ GC_alloc_large(struct mgc_arena *mctx, size_t lb_adjusted, int kind, unsigned fl
   GC_ASSERT(I_HOLD_LOCK());
   if (UNLIKELY(!GC_is_initialized)) {
     UNLOCK(); /*< just to unset `GC_lock_holder` */
-    GC_init();
+    GC_init_ctx(mctx);
     LOCK();
   }
   GC_ASSERT(lb_adjusted != 0 && (lb_adjusted & (GC_GRANULE_BYTES - 1)) == 0);
@@ -200,7 +200,7 @@ GC_generic_malloc_inner_small(struct mgc_arena *mctx, size_t lb, int kind)
     if (0 == lg) {
       if (UNLIKELY(!GC_is_initialized)) {
         UNLOCK(); /*< just to unset `GC_lock_holder` */
-        GC_init();
+        GC_init_ctx(mctx);
         LOCK();
         lg = GC_size_map[lb];
       }
@@ -315,16 +315,21 @@ GC_generic_malloc_aligned(struct mgc_arena *mctx, size_t lb, int kind, unsigned 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_generic_malloc(size_t lb, int kind)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */,
                                    0 /* `align_m1` */);
+}
+
+GC_INNER void *
+GC_malloc_kind_global_ctx(struct mgc_arena *mctx, size_t lb, int kind)
+{
+  return GC_malloc_kind_aligned_global(mctx, lb, kind, 0 /* `align_m1` */);
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_kind_global(size_t lb, int kind)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
-  return GC_malloc_kind_aligned_global(mctx, lb, kind, 0 /* `align_m1` */);
+  return GC_malloc_kind_global_ctx(&GC_default_arena, lb, kind);
 }
 
 GC_INNER void *
@@ -366,29 +371,40 @@ GC_malloc_kind_aligned_global(struct mgc_arena *mctx, size_t lb, int kind, size_
    * We make the `GC_clear_stack()` call a tail one, hoping to get more
    * of the stack.
    */
-  return GC_clear_stack(
+  return GC_clear_stack_ctx(mctx, 
       GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */, align_m1));
 }
 
 
+GC_INNER void *
+GC_malloc_atomic_ctx(struct mgc_arena *mctx, size_t lb)
+{
+  /* Allocate `lb` bytes of atomic (pointer-free) data. */
+  return GC_malloc_kind_global_ctx(mctx, lb, PTRFREE);
+}
+
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_atomic(size_t lb)
 {
-  /* Allocate `lb` bytes of atomic (pointer-free) data. */
-  return GC_malloc_kind(lb, PTRFREE);
+  return GC_malloc_atomic_ctx(&GC_default_arena, lb);
+}
+
+GC_INNER void *
+GC_malloc_ctx(struct mgc_arena *mctx, size_t lb)
+{
+  /* Allocate `lb` bytes of composite (pointer-containing) data. */
+  return GC_malloc_kind_global_ctx(mctx, lb, NORMAL);
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc(size_t lb)
 {
-  /* Allocate `lb` bytes of composite (pointer-containing) data. */
-  return GC_malloc_kind(lb, NORMAL);
+  return GC_malloc_ctx(&GC_default_arena, lb);
 }
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_generic_malloc_uncollectable(size_t lb, int kind)
+GC_INNER void *
+GC_generic_malloc_uncollectable_ctx(struct mgc_arena *mctx, size_t lb, int kind)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   void *op;
   size_t lb_orig = lb;
 
@@ -432,7 +448,7 @@ GC_generic_malloc_uncollectable(size_t lb, int kind)
       }
       /* For small objects, the free lists are completely marked. */
     }
-    GC_ASSERT(GC_is_marked(op));
+    GC_ASSERT(GC_is_marked_ctx(mctx, op));
     UNLOCK();
   } else {
     op = GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */,
@@ -457,20 +473,27 @@ GC_generic_malloc_uncollectable(size_t lb, int kind)
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_generic_malloc_uncollectable(size_t lb, int kind)
+{
+  return GC_generic_malloc_uncollectable_ctx(&GC_default_arena, lb, kind);
+}
+
+GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_uncollectable(size_t lb)
 {
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   /*
    * Allocate `lb` bytes of pointer-containing, traced, but not collectible
    * data.
    */
-  return GC_generic_malloc_uncollectable(lb, UNCOLLECTABLE);
+  return GC_generic_malloc_uncollectable_ctx(mctx, lb, UNCOLLECTABLE);
 }
 
 #ifdef GC_ATOMIC_UNCOLLECTABLE
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_atomic_uncollectable(size_t lb)
 {
-  return GC_generic_malloc_uncollectable(lb, AUNCOLLECTABLE);
+  return GC_generic_malloc_uncollectable_ctx(mctx, lb, AUNCOLLECTABLE);
 }
 #endif /* GC_ATOMIC_UNCOLLECTABLE */
 
@@ -533,10 +556,9 @@ GC_free_internal(struct mgc_arena *mctx, void *base, const hdr *hhdr, size_t cle
   FREE_PROFILER_HOOK(base);
 }
 
-GC_API void GC_CALL
-GC_free(void *p)
+GC_INNER void
+GC_free_ctx(struct mgc_arena *mctx, void *p)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   const hdr *hhdr;
 
   if (UNLIKELY(NULL == p)) {
@@ -546,20 +568,26 @@ GC_free(void *p)
 
   LOCK();
   hhdr = HDR(p);
-  GC_ASSERT(GC_base(p) == p);
+  GC_ASSERT(GC_base_ctx(mctx, p) == p);
   GC_free_internal(mctx, p, hhdr, 0 /* `clear_ofs` */, 0 /* `clear_lb` */);
   UNLOCK();
 }
 
 GC_API void GC_CALL
+GC_free(void *p)
+{
+  GC_free_ctx(&GC_default_arena, p);
+}
+
+GC_API void GC_CALL
 GC_freezero(void *p, size_t clear_lb)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if (UNLIKELY(NULL == p))
     return;
 
   LOCK();
-  GC_ASSERT(GC_base(p) == p);
+  GC_ASSERT(GC_base_ctx(mctx, p) == p);
   GC_free_internal(mctx, p, HDR(p), 0 /* `clear_ofs` */, clear_lb);
   UNLOCK();
 }

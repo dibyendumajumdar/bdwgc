@@ -16,15 +16,14 @@
 
 #include "gc_ondemand.h"
 
-/* The default arena keeps plain GC_* entry points working unchanged. */
+/* The arena behind the legacy parameterless GC_* API. */
 struct mgc_arena GC_default_arena;
-struct mgc_arena *GC_ctx = &GC_default_arena;
 
 /*
  * Mirror of the static initializers that were deleted when the globals
  * moved into the arena.  All other fields want zero, which they have
  * (BSS for the default arena, calloc for created ones).
- * Uses the redirection macros, hence requires GC_ctx == a.
+ * Uses the redirection macros against the passed arena.
  */
 GC_INNER void
 GC_arena_set_defaults(struct mgc_arena *mctx)
@@ -127,17 +126,16 @@ GC_arena_note_region(struct mgc_arena *mctx, ptr_t base, size_t bytes)
 mgc_arena *
 mgc_arena_create(void)
 {
-  struct mgc_arena *a = calloc(1, sizeof(struct mgc_arena));
+  struct mgc_arena *const mctx = calloc(1, sizeof(struct mgc_arena));
 
-  if (NULL == a)
+  if (NULL == mctx)
     return NULL;
-  GC_ctx = a;
-  GC_arena_set_defaults(a);
-  GC_set_dont_precollect(1);
-  GC_init();
-  GC_set_finalize_on_demand(1);
-  GC_disable(); /*< collection happens only via mgc_arena_collect() */
-  return (mgc_arena *)a;
+  GC_arena_set_defaults(mctx);
+  GC_set_dont_precollect(1); /*< process-wide policy */
+  GC_init_ctx(mctx);
+  GC_set_finalize_on_demand_ctx(mctx, 1);
+  GC_disable_ctx(mctx); /*< collection happens only via mgc_arena_collect() */
+  return (mgc_arena *)mctx;
 }
 
 void
@@ -160,42 +158,45 @@ mgc_arena_destroy(mgc_arena *arena)
   } else {
     free(a);
   }
-  if (GC_ctx == a)
-    GC_ctx = &GC_default_arena;
 }
 
 void *
 mgc_arena_alloc(mgc_arena *a, size_t size)
 {
-  GC_ctx = (struct mgc_arena *)a;
-  return GC_malloc(size);
+  struct mgc_arena *const mctx = (struct mgc_arena *)a;
+
+  return GC_malloc_ctx(mctx, size);
 }
 
 void *
 mgc_arena_alloc_atomic(mgc_arena *a, size_t size)
 {
-  GC_ctx = (struct mgc_arena *)a;
-  return GC_malloc_atomic(size);
+  struct mgc_arena *const mctx = (struct mgc_arena *)a;
+
+  return GC_malloc_atomic_ctx(mctx, size);
 }
 
 int
 mgc_arena_collect(mgc_arena *a)
 {
-  GC_ctx = (struct mgc_arena *)a;
-  GC_gcollect(); /*< the extracted tree ignores GC_dont_gc here */
-  return GC_invoke_finalizers();
+  struct mgc_arena *const mctx = (struct mgc_arena *)a;
+
+  GC_gcollect_ctx(mctx); /*< the extracted tree ignores GC_dont_gc here */
+  return GC_invoke_finalizers_ctx(mctx);
 }
 
 size_t
 mgc_arena_heap_size(mgc_arena *a)
 {
-  GC_ctx = (struct mgc_arena *)a;
-  return GC_get_heap_size();
+  struct mgc_arena *const mctx = (struct mgc_arena *)a;
+
+  return GC_get_heap_size_ctx(mctx);
 }
 
 size_t
 mgc_arena_free_bytes(mgc_arena *a)
 {
-  GC_ctx = (struct mgc_arena *)a;
-  return GC_get_free_bytes();
+  struct mgc_arena *const mctx = (struct mgc_arena *)a;
+
+  return GC_get_free_bytes_ctx(mctx);
 }

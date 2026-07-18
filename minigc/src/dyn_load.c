@@ -222,10 +222,17 @@ EXTERN_C_BEGIN
 #          pragma weak dl_iterate_phdr
 EXTERN_C_END
 
+/* minigc: carries the arena and the outcome flag through
+   `dl_iterate_phdr`'s client-data pointer. */
+struct GC_dynlib_cb_data {
+  struct mgc_arena *mctx;
+  int did_something;
+};
+
 STATIC int
 GC_register_dynlib_callback(struct dl_phdr_info *info, size_t size, void *ptr)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = ((struct GC_dynlib_cb_data *)ptr)->mctx;
   const ElfW(Phdr) * p;
   ptr_t load_ptr, my_start, my_end;
   int i;
@@ -345,7 +352,7 @@ GC_register_dynlib_callback(struct dl_phdr_info *info, size_t size, void *ptr)
 #        endif /* PT_GNU_RELRO */
 
   /* Signal that we were called. */
-  *(int *)ptr = 1;
+  ((struct GC_dynlib_cb_data *)ptr)->did_something = 1;
   return 0;
 }
 
@@ -371,7 +378,7 @@ GC_register_main_static_data(struct mgc_arena *mctx)
 STATIC GC_bool
 GC_register_dynamic_libraries_dl_iterate_phdr(struct mgc_arena *mctx)
 {
-  int did_something;
+  struct GC_dynlib_cb_data cbd;
 
   GC_ASSERT(I_HOLD_LOCK());
   if (GC_register_main_static_data(mctx))
@@ -382,9 +389,10 @@ GC_register_dynamic_libraries_dl_iterate_phdr(struct mgc_arena *mctx)
   GC_load_segs_overflow_warned = FALSE;
 #        endif
 
-  did_something = 0;
-  dl_iterate_phdr(GC_register_dynlib_callback, &did_something);
-  if (did_something) {
+  cbd.mctx = mctx;
+  cbd.did_something = 0;
+  dl_iterate_phdr(GC_register_dynlib_callback, &cbd);
+  if (cbd.did_something) {
 #        ifdef PT_GNU_RELRO
     size_t i;
 
@@ -608,7 +616,7 @@ GC_register_dynamic_libraries(struct mgc_arena *mctx)
                errno);
   }
   if (needed_sz >= current_sz) {
-    GC_scratch_recycle_no_gww(addr_map, (size_t)current_sz * sizeof(prmap_t));
+    GC_scratch_recycle_no_gww(mctx, addr_map, (size_t)current_sz * sizeof(prmap_t));
     /* Expansion, plus room for record 0. */
     current_sz = needed_sz * 2 + 1;
     addr_map
@@ -824,7 +832,7 @@ dyld_section_add_del(struct mgc_arena *mctx, const struct GC_MACH_HEADER *phdr, 
     GC_add_roots_inner(mctx, start, finish, FALSE);
     UNLOCK();
   } else {
-    GC_remove_roots(start, finish);
+    GC_remove_roots_ctx(mctx, start, finish);
   }
 #    ifdef DARWIN_DEBUG
   GC_log_printf("%s section __DATA,%s at %p-%p (%lu bytes) from image %s\n",

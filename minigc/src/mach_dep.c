@@ -146,13 +146,13 @@ GC_with_callee_saves_pushed(struct mgc_arena *mctx, GC_with_callee_saves_func fn
    * to prevent call inlining.
    */
   (*(GC_with_callee_saves_func volatile *)&fn)(
-      volatile_arg, CAST_AWAY_VOLATILE_PVOID(context));
+      mctx, volatile_arg, CAST_AWAY_VOLATILE_PVOID(context));
   /*
    * Strongly discourage the compiler from treating the above as a tail-call,
    * since that would pop the register contents before we get a chance to
    * look at them.
    */
-  GC_noop1(COVERT_DATAFLOW(ADDR(&dummy)));
+  GC_noop1_ctx(mctx, COVERT_DATAFLOW(ADDR(&dummy)));
 #  undef volatile_arg
 }
 

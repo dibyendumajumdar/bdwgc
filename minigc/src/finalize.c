@@ -23,7 +23,8 @@
  * Type of mark procedure used for marking from finalizable object.
  * This procedure normally does not mark the object, only its descendants.
  */
-typedef void (*finalization_mark_proc)(ptr_t /* `finalizable_obj_ptr` */);
+typedef void (*finalization_mark_proc)(struct mgc_arena *,
+                                       ptr_t /* `finalizable_obj_ptr` */);
 
 #  define HASH3(addr, size, log_size) ((size_t)((ADDR(addr) >> 3) ^ (ADDR(addr) >> (3 + (log_size)))) & ((size) - (size_t)1))
 #  define HASH2(addr, log_size) HASH3(addr, (size_t)1 << (log_size), log_size)
@@ -66,10 +67,9 @@ struct finalizable_object {
 #    define SET_FINALIZE_NOW(fo) (void)(GC_fnlz_roots.finalize_now = (fo))
 #  endif /* !THREADS */
 
-GC_API void GC_CALL
-GC_push_finalizer_structures(void)
+GC_INNER void
+GC_push_finalizer_structures_ctx(struct mgc_arena *mctx)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   ASSERT_ALIGNMENT(&GC_dl_hashtbl.head);
   ASSERT_ALIGNMENT(&GC_fnlz_roots);
 #  ifndef GC_LONG_REFS_NOT_NEEDED
@@ -79,6 +79,12 @@ GC_push_finalizer_structures(void)
   GC_PUSH_ALL_SYM(GC_dl_hashtbl.head);
   GC_PUSH_ALL_SYM(GC_fnlz_roots);
   /* `GC_toggleref_arr` is pushed specially by `GC_mark_togglerefs`. */
+}
+
+GC_API void GC_CALL
+GC_push_finalizer_structures(void)
+{
+  GC_push_finalizer_structures_ctx(&GC_default_arena);
 }
 
 /*
@@ -154,12 +160,13 @@ GC_grow_table(struct mgc_arena *mctx, struct hash_chain_entry ***table_ptr, unsi
 GC_API int GC_CALL
 GC_register_disappearing_link(void **link)
 {
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   ptr_t base;
 
-  base = (ptr_t)GC_base(link);
+  base = (ptr_t)GC_base_ctx(mctx, link);
   if (NULL == base)
     ABORT("Bad arg to GC_register_disappearing_link");
-  return GC_general_register_disappearing_link(link, base);
+  return GC_general_register_disappearing_link_ctx(mctx, link, base);
 }
 
 STATIC int
@@ -218,7 +225,7 @@ GC_register_disappearing_link_inner(struct mgc_arena *mctx, struct dl_hashtbl_s 
         curr_dl->dl_hidden_obj = GC_HIDE_POINTER(obj);
         UNLOCK();
         /* Free unused `new_dl` returned by `GC_oom_fn()`. */
-        GC_free(new_dl);
+        GC_free_ctx(mctx, new_dl);
         return GC_DUPLICATE;
       }
     }
@@ -234,16 +241,21 @@ GC_register_disappearing_link_inner(struct mgc_arena *mctx, struct dl_hashtbl_s 
   return GC_SUCCESS;
 }
 
-GC_API int GC_CALL
-GC_general_register_disappearing_link(void **link, const void *obj)
+GC_INNER int
+GC_general_register_disappearing_link_ctx(struct mgc_arena *mctx, void **link, const void *obj)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0 || !NONNULL_ARG_NOT_NULL(link))
     ABORT("Bad arg to GC_general_register_disappearing_link");
   return GC_register_disappearing_link_inner(mctx, &GC_dl_hashtbl, link, obj, "dl");
 }
 
-#    define FREE_DL_ENTRY(curr_dl) GC_free(curr_dl)
+GC_API int GC_CALL
+GC_general_register_disappearing_link(void **link, const void *obj)
+{
+  return GC_general_register_disappearing_link_ctx(&GC_default_arena, link, obj);
+}
+
+#    define FREE_DL_ENTRY(curr_dl) GC_free_ctx(mctx, curr_dl)
 
 /* Unregisters given `link` and returns the link entry to free. */
 GC_INLINE struct disappearing_link *
@@ -281,7 +293,7 @@ GC_unregister_disappearing_link_inner(struct mgc_arena *mctx, struct dl_hashtbl_
 GC_API int GC_CALL
 GC_unregister_disappearing_link(void **link)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   struct disappearing_link *curr_dl;
 
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0) {
@@ -309,7 +321,7 @@ GC_INLINE void
 GC_mark_fo(struct mgc_arena *mctx, ptr_t real_ptr, finalization_mark_proc fo_mark_proc)
 {
   GC_ASSERT(I_HOLD_LOCK());
-  fo_mark_proc(real_ptr);
+  fo_mark_proc(mctx, real_ptr);
   /* Process objects pushed by the mark procedure. */
   while (!GC_mark_stack_empty())
     MARK_FROM_MARK_STACK();
@@ -376,7 +388,7 @@ GC_process_togglerefs(struct mgc_arena *mctx)
     GC_dirty(GC_toggleref_arr); /*< entire object */
 }
 
-STATIC void GC_normal_finalize_mark_proc(ptr_t);
+STATIC void GC_normal_finalize_mark_proc(struct mgc_arena *, ptr_t);
 
 STATIC void
 GC_mark_togglerefs(struct mgc_arena *mctx)
@@ -387,13 +399,13 @@ GC_mark_togglerefs(struct mgc_arena *mctx)
   if (NULL == GC_toggleref_arr)
     return;
 
-  GC_set_mark_bit(GC_toggleref_arr);
+  GC_set_mark_bit_ctx(mctx, GC_toggleref_arr);
   for (i = 0; i < GC_toggleref_array_size; ++i) {
     void *obj = GC_toggleref_arr[i].strong_ref;
     if (obj != NULL && (ADDR(obj) & 1) == 0) {
       /* Push and mark the object. */
       GC_mark_fo(mctx, (ptr_t)obj, GC_normal_finalize_mark_proc);
-      GC_set_mark_bit(obj);
+      GC_set_mark_bit_ctx(mctx, obj);
       GC_complete_ongoing_collection(mctx);
     }
   }
@@ -409,7 +421,7 @@ GC_clear_togglerefs(struct mgc_arena *mctx)
     GCToggleRef *r = &GC_toggleref_arr[i];
 
     if ((ADDR(r->strong_ref) & 1) != 0) {
-      if (!GC_is_marked(GC_REVEAL_POINTER(r->weak_ref))) {
+      if (!GC_is_marked_ctx(mctx, GC_REVEAL_POINTER(r->weak_ref))) {
         r->weak_ref = 0;
       } else {
         /* No need to copy, this garbage collector is a non-moving one. */
@@ -479,12 +491,12 @@ ensure_toggleref_capacity(struct mgc_arena *mctx, size_t capacity_inc)
 GC_API int GC_CALL
 GC_toggleref_add(void *obj, int is_strong_ref)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   int res = GC_SUCCESS;
 
   GC_ASSERT(NONNULL_ARG_NOT_NULL(obj));
   LOCK();
-  GC_ASSERT((ADDR(obj) & 1) == 0 && obj == GC_base(obj));
+  GC_ASSERT((ADDR(obj) & 1) == 0 && obj == GC_base_ctx(mctx, obj));
   if (GC_toggleref_callback != 0) {
     if (!ensure_toggleref_capacity(mctx, 1)) {
       res = GC_NO_MEMORY;
@@ -533,7 +545,7 @@ GC_get_await_finalize_proc(void)
 GC_API int GC_CALL
 GC_register_long_link(void **link, const void *obj)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0 || !NONNULL_ARG_NOT_NULL(link))
     ABORT("Bad arg to GC_register_long_link");
   return GC_register_disappearing_link_inner(mctx, &GC_ll_hashtbl, link, obj,
@@ -543,7 +555,7 @@ GC_register_long_link(void **link, const void *obj)
 GC_API int GC_CALL
 GC_unregister_long_link(void **link)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   struct disappearing_link *curr_dl;
 
   if ((ADDR(link) & (ALIGNMENT - 1)) != 0) {
@@ -623,7 +635,7 @@ GC_move_disappearing_link_inner(struct mgc_arena *mctx, struct dl_hashtbl_s *dl_
 GC_API int GC_CALL
 GC_move_disappearing_link(void **link, void **new_link)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   int result;
 
   if ((ADDR(new_link) & (ALIGNMENT - 1)) != 0
@@ -643,7 +655,7 @@ GC_move_disappearing_link(void **link, void **new_link)
 GC_API int GC_CALL
 GC_move_long_link(void **link, void **new_link)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   int result;
 
   if ((ADDR(new_link) & (ALIGNMENT - 1)) != 0
@@ -667,9 +679,8 @@ GC_move_long_link(void **link, void **new_link)
  */
 
 STATIC void
-GC_normal_finalize_mark_proc(ptr_t p)
+GC_normal_finalize_mark_proc(struct mgc_arena *mctx, ptr_t p)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   GC_mark_stack_top = GC_ms_push_obj_hdr(mctx, p, HDR(p), GC_mark_stack_top,
                                          GC_mark_stack + GC_mark_stack_size);
 }
@@ -680,9 +691,8 @@ GC_normal_finalize_mark_proc(ptr_t p)
  * most others as normal.
  */
 STATIC void
-GC_ignore_self_finalize_mark_proc(ptr_t p)
+GC_ignore_self_finalize_mark_proc(struct mgc_arena *mctx, ptr_t p)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   const hdr *hhdr = HDR(p);
   word descr = hhdr->hb_descr;
   ptr_t current_p;
@@ -705,8 +715,9 @@ GC_ignore_self_finalize_mark_proc(ptr_t p)
 }
 
 STATIC void
-GC_null_finalize_mark_proc(ptr_t p)
+GC_null_finalize_mark_proc(struct mgc_arena *mctx, ptr_t p)
 {
+  UNUSED_ARG(mctx);
   UNUSED_ARG(p);
 }
 
@@ -718,8 +729,9 @@ GC_null_finalize_mark_proc(ptr_t p)
  * no ordering.
  */
 STATIC void
-GC_unreachable_finalize_mark_proc(ptr_t p)
+GC_unreachable_finalize_mark_proc(struct mgc_arena *mctx, ptr_t p)
 {
+  UNUSED_ARG(mctx);
   /*
    * A dummy comparison to ensure the compiler not to optimize two
    * identical functions into a single one (thus, to ensure a unique
@@ -728,7 +740,7 @@ GC_unreachable_finalize_mark_proc(ptr_t p)
   if (UNLIKELY(NULL == p))
     return;
 
-  GC_normal_finalize_mark_proc(p);
+  GC_normal_finalize_mark_proc(mctx, p);
 }
 
 /*
@@ -770,7 +782,7 @@ GC_register_finalizer_inner(struct mgc_arena *mctx, void *obj, GC_finalization_p
     index = HASH2(obj, GC_log_fo_table_size);
     curr_fo = GC_fnlz_roots.fo_head[index];
     while (curr_fo != NULL) {
-      GC_ASSERT(GC_size(curr_fo) >= sizeof(struct finalizable_object));
+      GC_ASSERT(GC_size_ctx(mctx, curr_fo) >= sizeof(struct finalizable_object));
       if (curr_fo->fo_hidden_base == GC_HIDE_POINTER(obj)) {
         /*
          * Interruption by a signal in the middle of this should be safe.
@@ -794,7 +806,7 @@ GC_register_finalizer_inner(struct mgc_arena *mctx, void *obj, GC_finalization_p
            * May not happen if we get a signal.  But a high estimate will
            * only make the table larger than necessary.
            */
-          GC_free(curr_fo);
+          GC_free_ctx(mctx, curr_fo);
         } else {
           curr_fo->fo_fn = fn;
           curr_fo->fo_client_data = (ptr_t)cd;
@@ -815,7 +827,7 @@ GC_register_finalizer_inner(struct mgc_arena *mctx, void *obj, GC_finalization_p
           GC_dirty(GC_fnlz_roots.fo_head + index);
         UNLOCK();
         /* Free unused `new_fo` returned by `GC_oom_fn()`. */
-        GC_free(new_fo);
+        GC_free_ctx(mctx, new_fo);
         return;
       }
       prev_fo = curr_fo;
@@ -863,7 +875,7 @@ GC_register_finalizer_inner(struct mgc_arena *mctx, void *obj, GC_finalization_p
      * our finalizer is not in the table.
      */
   }
-  GC_ASSERT(GC_size(new_fo) >= sizeof(struct finalizable_object));
+  GC_ASSERT(GC_size_ctx(mctx, new_fo) >= sizeof(struct finalizable_object));
   if (ocd)
     *ocd = NULL;
   if (ofn)
@@ -885,7 +897,7 @@ GC_API void GC_CALL
 GC_register_finalizer(void *obj, GC_finalization_proc fn, void *cd,
                       GC_finalization_proc *ofn, void **ocd)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_normal_finalize_mark_proc);
 }
@@ -894,7 +906,7 @@ GC_API void GC_CALL
 GC_register_finalizer_ignore_self(void *obj, GC_finalization_proc fn, void *cd,
                                   GC_finalization_proc *ofn, void **ocd)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_ignore_self_finalize_mark_proc);
 }
@@ -903,7 +915,7 @@ GC_API void GC_CALL
 GC_register_finalizer_no_order(void *obj, GC_finalization_proc fn, void *cd,
                                GC_finalization_proc *ofn, void **ocd)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_null_finalize_mark_proc);
 }
@@ -912,7 +924,7 @@ GC_API void GC_CALL
 GC_register_finalizer_unreachable(void *obj, GC_finalization_proc fn, void *cd,
                                   GC_finalization_proc *ofn, void **ocd)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   GC_ASSERT(GC_java_finalization);
   GC_register_finalizer_inner(mctx, obj, fn, cd, ofn, ocd,
                               GC_unreachable_finalize_mark_proc);
@@ -969,14 +981,14 @@ GC_make_disappearing_links_disappear(struct mgc_arena *mctx, struct dl_hashtbl_s
 #  endif
       if (is_remove_dangling) {
         ptr_t real_link
-            = (ptr_t)GC_base(GC_REVEAL_POINTER(curr_dl->dl_hidden_link));
+            = (ptr_t)GC_base_ctx(mctx, GC_REVEAL_POINTER(curr_dl->dl_hidden_link));
 
-        if (NULL == real_link || LIKELY(GC_is_marked(real_link))) {
+        if (NULL == real_link || LIKELY(GC_is_marked_ctx(mctx, real_link))) {
           prev_dl = curr_dl;
           continue;
         }
       } else {
-        if (LIKELY(GC_is_marked(
+        if (LIKELY(GC_is_marked_ctx(mctx, 
                 (ptr_t)GC_REVEAL_POINTER(curr_dl->dl_hidden_obj)))) {
           prev_dl = curr_dl;
           continue;
@@ -992,7 +1004,7 @@ GC_make_disappearing_links_disappear(struct mgc_arena *mctx, struct dl_hashtbl_s
         dl_set_next(prev_dl, next_dl);
         GC_dirty(prev_dl);
       }
-      GC_clear_mark_bit(curr_dl);
+      GC_clear_mark_bit_ctx(mctx, curr_dl);
       dl_hashtbl->entries--;
     }
   }
@@ -1031,12 +1043,12 @@ GC_finalize(struct mgc_arena *mctx)
   for (i = 0; i < fo_size; i++) {
     for (curr_fo = GC_fnlz_roots.fo_head[i]; curr_fo != NULL;
          curr_fo = fo_next(curr_fo)) {
-      GC_ASSERT(GC_size(curr_fo) >= sizeof(struct finalizable_object));
+      GC_ASSERT(GC_size_ctx(mctx, curr_fo) >= sizeof(struct finalizable_object));
       real_ptr = (ptr_t)GC_REVEAL_POINTER(curr_fo->fo_hidden_base);
-      if (!GC_is_marked(real_ptr)) {
+      if (!GC_is_marked_ctx(mctx, real_ptr)) {
         GC_MARKED_FOR_FINALIZATION(real_ptr);
         GC_mark_fo(mctx, real_ptr, curr_fo->fo_mark_proc);
-        if (GC_is_marked(real_ptr)) {
+        if (GC_is_marked_ctx(mctx, real_ptr)) {
           WARN("Finalization cycle involving %p\n", real_ptr);
         }
       }
@@ -1049,9 +1061,9 @@ GC_finalize(struct mgc_arena *mctx)
     prev_fo = NULL;
     while (curr_fo != NULL) {
       real_ptr = (ptr_t)GC_REVEAL_POINTER(curr_fo->fo_hidden_base);
-      if (!GC_is_marked(real_ptr)) {
+      if (!GC_is_marked_ctx(mctx, real_ptr)) {
         if (!GC_java_finalization) {
-          GC_set_mark_bit(real_ptr);
+          GC_set_mark_bit_ctx(mctx, real_ptr);
         }
         /* Delete from hash table. */
         next_fo = fo_next(curr_fo);
@@ -1080,7 +1092,7 @@ GC_finalize(struct mgc_arena *mctx)
 
         GC_bytes_finalized
             += (word)curr_fo->fo_object_sz + sizeof(struct finalizable_object);
-        GC_ASSERT(GC_is_marked(GC_base(curr_fo)));
+        GC_ASSERT(GC_is_marked_ctx(mctx, GC_base_ctx(mctx, curr_fo)));
         curr_fo = next_fo;
       } else {
         prev_fo = curr_fo;
@@ -1097,12 +1109,12 @@ GC_finalize(struct mgc_arena *mctx)
     for (curr_fo = GC_fnlz_roots.finalize_now; curr_fo != NULL;
          curr_fo = fo_next(curr_fo)) {
       real_ptr = (ptr_t)curr_fo->fo_hidden_base; /*< revealed */
-      if (!GC_is_marked(real_ptr)) {
+      if (!GC_is_marked_ctx(mctx, real_ptr)) {
         if (curr_fo->fo_mark_proc == GC_null_finalize_mark_proc) {
           GC_mark_fo(mctx, real_ptr, GC_normal_finalize_mark_proc);
         }
         if (curr_fo->fo_mark_proc != GC_unreachable_finalize_mark_proc) {
-          GC_set_mark_bit(real_ptr);
+          GC_set_mark_bit_ctx(mctx, real_ptr);
         }
       }
     }
@@ -1124,8 +1136,8 @@ GC_finalize(struct mgc_arena *mctx)
           continue;
 
         real_ptr = (ptr_t)curr_fo->fo_hidden_base; /*< revealed */
-        if (!GC_is_marked(real_ptr)) {
-          GC_set_mark_bit(real_ptr);
+        if (!GC_is_marked_ctx(mctx, real_ptr)) {
+          GC_set_mark_bit_ctx(mctx, real_ptr);
           continue;
         }
         if (NULL == prev_fo) {
@@ -1202,7 +1214,7 @@ GC_enqueue_all_finalizers(struct mgc_arena *mctx)
       ptr_t real_ptr = (ptr_t)GC_REVEAL_POINTER(curr_fo->fo_hidden_base);
 
       GC_mark_fo(mctx, real_ptr, GC_normal_finalize_mark_proc);
-      GC_set_mark_bit(real_ptr);
+      GC_set_mark_bit_ctx(mctx, real_ptr);
       GC_complete_ongoing_collection(mctx);
       next_fo = fo_next(curr_fo);
 
@@ -1228,7 +1240,7 @@ static int invoke_finalizers_internal(struct mgc_arena *mctx, GC_bool all);
 GC_API void GC_CALL
 GC_finalize_all(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   for (;;) {
     LOCK();
     if (0 == GC_fo_entries) {
@@ -1252,7 +1264,7 @@ GC_finalize_all(void)
 GC_API void GC_CALL
 GC_set_interrupt_finalizers(unsigned value)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   LOCK();
   GC_interrupt_finalizers = value;
   UNLOCK();
@@ -1261,7 +1273,7 @@ GC_set_interrupt_finalizers(unsigned value)
 GC_API unsigned GC_CALL
 GC_get_interrupt_finalizers(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   unsigned value;
 
   READER_LOCK();
@@ -1270,10 +1282,9 @@ GC_get_interrupt_finalizers(void)
   return value;
 }
 
-GC_API int GC_CALL
-GC_should_invoke_finalizers(void)
+GC_INNER int
+GC_should_invoke_finalizers_ctx(struct mgc_arena *mctx)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
 #  ifdef AO_HAVE_load
   return GC_cptr_load((volatile ptr_t *)&GC_fnlz_roots.finalize_now) != NULL;
 #  else
@@ -1282,11 +1293,22 @@ GC_should_invoke_finalizers(void)
 }
 
 GC_API int GC_CALL
-GC_invoke_finalizers(void)
+GC_should_invoke_finalizers(void)
 {
-  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  return GC_should_invoke_finalizers_ctx(&GC_default_arena);
+}
+
+GC_INNER int
+GC_invoke_finalizers_ctx(struct mgc_arena *mctx)
+{
   GC_ASSERT(I_DONT_HOLD_LOCK());
   return invoke_finalizers_internal(mctx, FALSE);
+}
+
+GC_API int GC_CALL
+GC_invoke_finalizers(void)
+{
+  return GC_invoke_finalizers_ctx(&GC_default_arena);
 }
 
 static int
@@ -1295,7 +1317,7 @@ invoke_finalizers_internal(struct mgc_arena *mctx, GC_bool all)
   int count = 0;
   word bytes_freed_before = 0; /*< initialized to prevent warning */
 
-  while (GC_should_invoke_finalizers()) {
+  while (GC_should_invoke_finalizers_ctx(mctx)) {
     struct finalizable_object *curr_fo;
     ptr_t real_ptr;
 
