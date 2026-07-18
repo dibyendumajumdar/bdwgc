@@ -31,6 +31,7 @@ GC_same_obj_print_proc_t GC_same_obj_print_proc
 GC_API void *GC_CALL
 GC_same_obj(void *p, void *q)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   hdr *hhdr;
   ptr_t base, limit;
   size_t sz;
@@ -49,7 +50,7 @@ GC_same_obj(void *p, void *q)
    * the beginning.
    */
   if (IS_FORWARDING_ADDR_OR_NIL(hhdr)) {
-    struct hblk *h = GC_find_starting_hblk(HBLKPTR(p), &hhdr);
+    struct hblk *h = GC_find_starting_hblk(mctx, HBLKPTR(p), &hhdr);
 
     limit = (ptr_t)h + hhdr->hb_sz;
     if (ADDR_GE((ptr_t)p, limit) || ADDR_GE((ptr_t)q, limit)
@@ -104,6 +105,7 @@ GC_valid_ptr_print_proc_t GC_is_valid_displacement_print_proc
 GC_API void *GC_CALL
 GC_is_valid_displacement(void *p)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
 #ifdef NO_ALL_INTERIOR_POINTERS
   const /*< for CPPCHECK */
 #endif
@@ -121,7 +123,7 @@ GC_is_valid_displacement(void *p)
   h = HBLKPTR(p);
 #ifndef NO_ALL_INTERIOR_POINTERS
   if (GC_all_interior_pointers) {
-    h = GC_find_starting_hblk(h, &hhdr);
+    h = GC_find_starting_hblk(mctx, h, &hhdr);
   } else
 #endif
     /* else */ if (IS_FORWARDING_ADDR_OR_NIL(hhdr)) {
@@ -150,14 +152,14 @@ GC_valid_ptr_print_proc_t GC_is_visible_print_proc
 
 /* Could `p` be a stack address? */
 STATIC GC_bool
-GC_on_stack(ptr_t p)
+GC_on_stack(struct mgc_arena *mctx, ptr_t p)
 {
-  return HOTTER_THAN(p, GC_stackbottom) && !HOTTER_THAN(p, GC_approx_sp());
+  return HOTTER_THAN(p, GC_stackbottom) && !HOTTER_THAN(p, GC_approx_sp(mctx));
 }
 
 /* Is the address `p` in one of the registered static root sections? */
 STATIC GC_bool
-GC_is_static_root(ptr_t p)
+GC_is_static_root(struct mgc_arena *mctx, ptr_t p)
 {
   static size_t last_static_root_set = MAX_ROOT_SETS;
   size_t i;
@@ -178,6 +180,7 @@ GC_is_static_root(ptr_t p)
 GC_API void *GC_CALL
 GC_is_visible(void *p)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   const hdr *hhdr;
 
   if (UNLIKELY(!GC_is_initialized))
@@ -187,10 +190,10 @@ GC_is_visible(void *p)
   hhdr = HDR(p);
   if (NULL == hhdr) {
     /* Check stack first. */
-    if (GC_on_stack((ptr_t)p))
+    if (GC_on_stack(mctx, (ptr_t)p))
       return p;
 
-    if (GC_is_static_root((ptr_t)p)) {
+    if (GC_is_static_root(mctx, (ptr_t)p)) {
       return p;
     }
     /* Else do it again correctly. */
@@ -200,11 +203,11 @@ GC_is_visible(void *p)
       /* Just to set `GC_lock_holder`. */
       LOCK();
 #  endif
-      GC_register_dynamic_libraries();
+      GC_register_dynamic_libraries(mctx);
 #  ifdef GC_ASSERTIONS
       UNLOCK();
 #  endif
-      if (GC_is_static_root((ptr_t)p))
+      if (GC_is_static_root(mctx, (ptr_t)p))
         return p;
     }
 #endif

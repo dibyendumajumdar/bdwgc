@@ -71,7 +71,7 @@ EXTERN_C_BEGIN
  * onto the mark stack.  Returns the updated `mark_stack_top` value.
  */
 GC_INLINE mse *
-GC_ms_push_obj_hdr(ptr_t obj, const hdr *hhdr, mse *mark_stack_top,
+GC_ms_push_obj_hdr(struct mgc_arena *mctx, ptr_t obj, const hdr *hhdr, mse *mark_stack_top,
                    mse *mark_stack_limit)
 {
   GC_ASSERT(!HBLK_IS_FREE(hhdr));
@@ -86,7 +86,7 @@ GC_ms_push_obj_hdr(ptr_t obj, const hdr *hhdr, mse *mark_stack_top,
  * Push the contents of `current` onto the mark stack if it is a valid
  * pointer to a currently unmarked object.  Mark it.
  */
-#define PUSH_CONTENTS(current, mark_stack_top, mark_stack_limit, source) do { hdr *my_hhdr; HC_GET_HDR(current, my_hhdr, source); /*< contains `break` */ mark_stack_top = GC_ms_push_contents_hdr( current, my_hhdr, mark_stack_top, mark_stack_limit, source, TRUE); } while (0)
+#define PUSH_CONTENTS(current, mark_stack_top, mark_stack_limit, source) do { hdr *my_hhdr; HC_GET_HDR(current, my_hhdr, source); /*< contains `break` */ mark_stack_top = GC_ms_push_contents_hdr(mctx,  current, my_hhdr, mark_stack_top, mark_stack_limit, source, TRUE); } while (0)
 
 /* Set mark bit, exit (using `break` statement) if it is already set. */
 #ifdef USE_MARK_BYTES
@@ -112,7 +112,7 @@ GC_ms_push_obj_hdr(ptr_t obj, const hdr *hhdr, mse *mark_stack_top,
  * to the object.  Thus we can omit the otherwise necessary tests here.
  */
 GC_INLINE mse *
-GC_ms_push_contents_hdr(ptr_t current, hdr *hhdr, mse *mark_stack_top,
+GC_ms_push_contents_hdr(struct mgc_arena *mctx, ptr_t current, hdr *hhdr, mse *mark_stack_top,
                         mse *mark_stack_limit, ptr_t source,
                         GC_bool do_offset_check)
 {
@@ -201,7 +201,7 @@ GC_ms_push_contents_hdr(ptr_t current, hdr *hhdr, mse *mark_stack_top,
      */
     GC_ASSERT(gran_displ <= HBLK_OBJS(hhdr->hb_sz));
 #else
-    GC_ASSERT(hhdr == GC_find_header(base));
+    GC_ASSERT(hhdr == GC_find_header(mctx, base));
     GC_ASSERT(gran_displ % BYTES_TO_GRANULES(hhdr->hb_sz) == 0);
 #endif
     TRACE(source, GC_log_printf("GC #%lu: passed validity tests\n",
@@ -215,7 +215,7 @@ GC_ms_push_contents_hdr(ptr_t current, hdr *hhdr, mse *mark_stack_top,
     INCR_MARKS(hhdr);
     GC_STORE_BACK_PTR(source, base);
     mark_stack_top
-        = GC_ms_push_obj_hdr(base, hhdr, mark_stack_top, mark_stack_limit);
+        = GC_ms_push_obj_hdr(mctx, base, hhdr, mark_stack_top, mark_stack_limit);
   } while (0);
   return mark_stack_top;
 }
@@ -261,10 +261,10 @@ GC_ms_push_contents_hdr(ptr_t current, hdr *hhdr, mse *mark_stack_top,
  * maintain a cache for the block address to header mapping, we prefetch
  * when an object is "grayed", etc.
  */
-GC_INNER mse *GC_mark_from(mse *mark_stack_top, const mse *mark_stack,
+GC_INNER mse *GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
                            mse *mark_stack_limit);
 
-#define MARK_FROM_MARK_STACK() GC_mark_stack_top = GC_mark_from(GC_mark_stack_top, GC_mark_stack, GC_mark_stack + GC_mark_stack_size);
+#define MARK_FROM_MARK_STACK() GC_mark_stack_top = GC_mark_from(mctx, GC_mark_stack_top, GC_mark_stack, GC_mark_stack + GC_mark_stack_size);
 
 #define GC_mark_stack_empty() ADDR_LT((ptr_t)GC_mark_stack_top, (ptr_t)GC_mark_stack)
 

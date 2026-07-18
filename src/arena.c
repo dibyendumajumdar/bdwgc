@@ -27,12 +27,11 @@ struct mgc_arena *GC_ctx = &GC_default_arena;
  * Uses the redirection macros, hence requires GC_ctx == a.
  */
 GC_INNER void
-GC_arena_set_defaults(struct mgc_arena *a)
+GC_arena_set_defaults(struct mgc_arena *mctx)
 {
-  GC_ASSERT(GC_ctx == a);
-  if (a->defaults_set)
+  if (mctx->defaults_set)
     return;
-  a->defaults_set = TRUE;
+  mctx->defaults_set = TRUE;
 
   /* from misc.c */
   GC_n_mark_procs = GC_RESERVED_MARK_PROCS;
@@ -104,9 +103,9 @@ GC_arena_set_defaults(struct mgc_arena *a)
 }
 
 GC_INNER void
-GC_arena_note_region(ptr_t base, size_t bytes)
+GC_arena_note_region(struct mgc_arena *mctx, ptr_t base, size_t bytes)
 {
-  struct mgc_arena *a = GC_ctx;
+  struct mgc_arena *a = mctx;
 
   if (a->n_os_regions == a->cap_os_regions) {
     size_t ncap = a->cap_os_regions ? a->cap_os_regions * 2 : 32;

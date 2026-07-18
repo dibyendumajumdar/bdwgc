@@ -41,6 +41,7 @@
 GC_API int GC_CALL
 GC_get_kind_and_size(const void *p, size_t *psize)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   const hdr *hhdr = HDR(p);
 
   if (psize != NULL) {
@@ -52,6 +53,7 @@ GC_get_kind_and_size(const void *p, size_t *psize)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_generic_or_special_malloc(size_t lb, int kind)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   switch (kind) {
   case PTRFREE:
   case NORMAL:
@@ -62,13 +64,14 @@ GC_generic_or_special_malloc(size_t lb, int kind)
 #endif
     return GC_generic_malloc_uncollectable(lb, kind);
   default:
-    return GC_generic_malloc_aligned(lb, kind, 0 /* `flags` */, 0);
+    return GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */, 0);
   }
 }
 
 GC_API void *GC_CALL
 GC_realloc(void *p, size_t lb)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   hdr *hhdr;
   void *result;
 #if defined(_FORTIFY_SOURCE) && defined(__GNUC__) && !defined(__clang__)
@@ -202,20 +205,23 @@ GC_reallocf(void *p, size_t lb)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_generic_malloc_ignore_off_page(size_t lb, int kind)
 {
-  return GC_generic_malloc_aligned(lb, kind, IGNORE_OFF_PAGE,
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  return GC_generic_malloc_aligned(mctx, lb, kind, IGNORE_OFF_PAGE,
                                    0 /* `align_m1` */);
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_ignore_off_page(size_t lb)
 {
-  return GC_generic_malloc_aligned(lb, NORMAL, IGNORE_OFF_PAGE, 0);
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  return GC_generic_malloc_aligned(mctx, lb, NORMAL, IGNORE_OFF_PAGE, 0);
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_atomic_ignore_off_page(size_t lb)
 {
-  return GC_generic_malloc_aligned(lb, PTRFREE, IGNORE_OFF_PAGE, 0);
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  return GC_generic_malloc_aligned(mctx, lb, PTRFREE, IGNORE_OFF_PAGE, 0);
 }
 
 /*
@@ -225,6 +231,7 @@ GC_malloc_atomic_ignore_off_page(size_t lb)
 void GC_CALL
 GC_incr_bytes_allocd(size_t n)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   GC_bytes_allocd += n;
 }
 
@@ -232,12 +239,14 @@ GC_incr_bytes_allocd(size_t n)
 void GC_CALL
 GC_incr_bytes_freed(size_t n)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   GC_bytes_freed += n;
 }
 
 GC_API size_t GC_CALL
 GC_get_expl_freed_bytes_since_gc(void)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   return (size_t)GC_bytes_freed;
 }
 
@@ -245,6 +254,7 @@ GC_get_expl_freed_bytes_since_gc(void)
 GC_API void GC_CALL
 GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   void *op;
   void *p;
   void **opp;
@@ -264,14 +274,14 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
    * last one) to support multiple objects allocation.
    */
   if (UNLIKELY(lb_adjusted > MAXOBJBYTES) || GC_manual_vdb) {
-    op = GC_generic_malloc_aligned(lb_adjusted - EXTRA_BYTES, kind,
+    op = GC_generic_malloc_aligned(mctx, lb_adjusted - EXTRA_BYTES, kind,
                                    0 /* `flags` */, 0 /* `align_m1` */);
     if (LIKELY(op != NULL))
       obj_link(op) = NULL;
     *result = op;
 #ifndef NO_MANUAL_VDB
     if (GC_manual_vdb && GC_is_heap_ptr(result)) {
-      GC_dirty_inner(result);
+      GC_dirty_inner(mctx, result);
       REACHABLE_AFTER_DIRTY(op);
     }
 #endif
@@ -281,14 +291,14 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
   GC_ASSERT(kind < MAXOBJKINDS);
   lg = BYTES_TO_GRANULES(lb_adjusted);
   if (UNLIKELY(get_have_errors()))
-    GC_print_all_errors();
-  GC_notify_or_invoke_finalizers();
+    GC_print_all_errors(mctx);
+  GC_notify_or_invoke_finalizers(mctx);
   GC_DBG_COLLECT_AT_MALLOC(lb_adjusted - EXTRA_BYTES);
 
   LOCK();
   /* Do our share of marking work. */
   if (GC_incremental && !GC_dont_gc) {
-    GC_collect_a_little_inner(1);
+    GC_collect_a_little_inner(mctx, 1);
   }
 
   /* First see if we can reclaim a page of objects waiting to be reclaimed. */
@@ -304,7 +314,7 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
       GC_ASSERT(hhdr->hb_sz == lb_adjusted);
       hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
 
-      op = GC_reclaim_generic(hbp, hhdr, lb_adjusted, ok->ok_init, NULL,
+      op = GC_reclaim_generic(mctx, hbp, hhdr, lb_adjusted, ok->ok_init, NULL,
                               &my_bytes_allocd);
       if (op != NULL) {
         /* We also reclaimed memory, so we need to adjust that count. */
@@ -341,20 +351,20 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
   } else {
     /* Next try to allocate a new block worth of objects of this size. */
     struct hblk *h
-        = GC_allochblk(lb_adjusted, kind, 0 /* `flags` */, 0 /* `align_m1` */);
+        = GC_allochblk(mctx, lb_adjusted, kind, 0 /* `flags` */, 0 /* `align_m1` */);
 
     if (h != NULL) {
       if (IS_UNCOLLECTABLE(kind))
-        GC_set_hdr_marks(HDR(h));
+        GC_set_hdr_marks(mctx, HDR(h));
       GC_bytes_allocd += HBLKSIZE - (HBLKSIZE % lb_adjusted);
 
-      op = GC_build_fl(h, NULL, lg, ok->ok_init || GC_debugging_started);
+      op = GC_build_fl(mctx, h, NULL, lg, ok->ok_init || GC_debugging_started);
     } else {
       /*
        * As a last attempt, try allocating a single object.
        * Note that this may trigger a collection or expand the heap.
        */
-      op = GC_generic_malloc_inner(lb_adjusted - EXTRA_BYTES, kind,
+      op = GC_generic_malloc_inner(mctx, lb_adjusted - EXTRA_BYTES, kind,
                                    0 /* `flags` */);
       if (op != NULL)
         obj_link(op) = NULL;
@@ -390,6 +400,7 @@ GC_malloc_many(size_t lb)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_memalign(size_t align, size_t lb)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   size_t align_m1 = align - 1;
 
   /* Check the alignment argument. */
@@ -399,7 +410,7 @@ GC_memalign(size_t align, size_t lb)
   /* TODO: Use thread-local allocation. */
   if (align <= GC_GRANULE_BYTES)
     return GC_malloc(lb);
-  return GC_malloc_kind_aligned_global(lb, NORMAL, align_m1);
+  return GC_malloc_kind_aligned_global(mctx, lb, NORMAL, align_m1);
 }
 
 GC_API int GC_CALL
@@ -424,6 +435,7 @@ GC_posix_memalign(void **memptr, size_t align, size_t lb)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_valloc(size_t lb)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   if (UNLIKELY(!GC_is_initialized))
     GC_init();
   GC_ASSERT(GC_real_page_size != 0);
@@ -433,6 +445,7 @@ GC_valloc(size_t lb)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_pvalloc(size_t lb)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   if (UNLIKELY(!GC_is_initialized))
     GC_init();
   GC_ASSERT(GC_real_page_size != 0);

@@ -21,7 +21,7 @@
  * entry.
  */
 STATIC ptr_t
-GC_build_fl_clear2(struct hblk *h, ptr_t ofl)
+GC_build_fl_clear2(struct mgc_arena *mctx, struct hblk *h, ptr_t ofl)
 {
   ptr_t *p = (ptr_t *)h->hb_body;
   ptr_t plim = (ptr_t)(h + 1);
@@ -41,7 +41,7 @@ GC_build_fl_clear2(struct hblk *h, ptr_t ofl)
 
 /* The same as above but uncleared objects. */
 STATIC ptr_t
-GC_build_fl2(struct hblk *h, ptr_t ofl)
+GC_build_fl2(struct mgc_arena *mctx, struct hblk *h, ptr_t ofl)
 {
   ptr_t *p = (ptr_t *)h->hb_body;
   ptr_t plim = (ptr_t)(h + 1);
@@ -57,7 +57,7 @@ GC_build_fl2(struct hblk *h, ptr_t ofl)
 
 /* The same as above but for four-pointer cleared objects. */
 STATIC ptr_t
-GC_build_fl_clear4(struct hblk *h, ptr_t ofl)
+GC_build_fl_clear4(struct mgc_arena *mctx, struct hblk *h, ptr_t ofl)
 {
   ptr_t *p = (ptr_t *)h->hb_body;
   ptr_t plim = (ptr_t)(h + 1);
@@ -77,7 +77,7 @@ GC_build_fl_clear4(struct hblk *h, ptr_t ofl)
 
 /* The same as `GC_build_fl_clear4()` but uncleared objects. */
 STATIC ptr_t
-GC_build_fl4(struct hblk *h, ptr_t ofl)
+GC_build_fl4(struct mgc_arena *mctx, struct hblk *h, ptr_t ofl)
 {
   ptr_t *p = (ptr_t *)h->hb_body;
   ptr_t plim = (ptr_t)(h + 1);
@@ -94,7 +94,7 @@ GC_build_fl4(struct hblk *h, ptr_t ofl)
 }
 
 GC_INNER ptr_t
-GC_build_fl(struct hblk *h, ptr_t list, size_t lg, GC_bool clear)
+GC_build_fl(struct mgc_arena *mctx, struct hblk *h, ptr_t list, size_t lg, GC_bool clear)
 {
   ptr_t *p, *prev;
   ptr_t plim; /*< points to last object in new `hblk` entity */
@@ -116,15 +116,15 @@ GC_build_fl(struct hblk *h, ptr_t list, size_t lg, GC_bool clear)
   switch (lpw) {
   case 2:
     if (clear) {
-      return GC_build_fl_clear2(h, list);
+      return GC_build_fl_clear2(mctx, h, list);
     } else {
-      return GC_build_fl2(h, list);
+      return GC_build_fl2(mctx, h, list);
     }
   case 4:
     if (clear) {
-      return GC_build_fl_clear4(h, list);
+      return GC_build_fl_clear4(mctx, h, list);
     } else {
-      return GC_build_fl4(h, list);
+      return GC_build_fl4(mctx, h, list);
     }
   default:
     break;
@@ -158,7 +158,7 @@ GC_build_fl(struct hblk *h, ptr_t list, size_t lg, GC_bool clear)
 }
 
 GC_INNER void
-GC_new_hblk(size_t lg, int kind)
+GC_new_hblk(struct mgc_arena *mctx, size_t lg, int kind)
 {
   struct hblk *h; /*< the new heap block */
   size_t lb_adjusted = GRANULES_TO_BYTES(lg);
@@ -166,17 +166,17 @@ GC_new_hblk(size_t lg, int kind)
   GC_STATIC_ASSERT(sizeof(struct hblk) == HBLKSIZE);
   GC_ASSERT(I_HOLD_LOCK());
   /* Allocate a new heap block. */
-  h = GC_allochblk(lb_adjusted, kind, 0 /* `flags` */, 0 /* `align_m1` */);
+  h = GC_allochblk(mctx, lb_adjusted, kind, 0 /* `flags` */, 0 /* `align_m1` */);
   if (UNLIKELY(NULL == h))
     return; /*< out of memory */
 
   /* Mark all objects if appropriate. */
   if (IS_UNCOLLECTABLE(kind))
-    GC_set_hdr_marks(HDR(h));
+    GC_set_hdr_marks(mctx, HDR(h));
 
   /* Build the free list. */
   GC_obj_kinds[kind].ok_freelist[lg]
-      = GC_build_fl(h, (ptr_t)GC_obj_kinds[kind].ok_freelist[lg], lg,
+      = GC_build_fl(mctx, h, (ptr_t)GC_obj_kinds[kind].ok_freelist[lg], lg,
                     GC_debugging_started || GC_obj_kinds[kind].ok_init);
 }
 
@@ -189,13 +189,14 @@ GC_new_hblk(size_t lg, int kind)
 GC_API void GC_CALL
 GC_register_displacement(size_t offset)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   LOCK();
-  GC_register_displacement_inner(offset);
+  GC_register_displacement_inner(mctx, offset);
   UNLOCK();
 }
 
 GC_INNER void
-GC_register_displacement_inner(size_t offset)
+GC_register_displacement_inner(struct mgc_arena *mctx, size_t offset)
 {
   GC_ASSERT(I_HOLD_LOCK());
   if (offset >= VALID_OFFSET_SZ) {
@@ -209,7 +210,7 @@ GC_register_displacement_inner(size_t offset)
 
 #ifndef MARK_BIT_PER_OBJ
 GC_INNER GC_bool
-GC_add_map_entry(size_t lg)
+GC_add_map_entry(struct mgc_arena *mctx, size_t lg)
 {
   size_t displ;
   hb_map_entry_t *new_map;
@@ -229,7 +230,7 @@ GC_add_map_entry(size_t lg)
   if (LIKELY(GC_obj_map[lg] != NULL))
     return TRUE;
 
-  new_map = (hb_map_entry_t *)GC_scratch_alloc(OBJ_MAP_LEN
+  new_map = (hb_map_entry_t *)GC_scratch_alloc(mctx, OBJ_MAP_LEN
                                                * sizeof(hb_map_entry_t));
   if (UNLIKELY(NULL == new_map))
     return FALSE;
@@ -253,7 +254,7 @@ GC_add_map_entry(size_t lg)
 
 #ifndef NO_ALL_INTERIOR_POINTERS
 GC_INNER void
-GC_initialize_offsets(void)
+GC_initialize_offsets(struct mgc_arena *mctx)
 {
   size_t i;
 

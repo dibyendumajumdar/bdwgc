@@ -27,7 +27,7 @@
  */
 
 GC_INNER hdr *
-GC_find_header(const void *h)
+GC_find_header(struct mgc_arena *mctx, const void *h)
 {
 #ifdef HASH_TL
   hdr *result;
@@ -45,6 +45,7 @@ GC_header_cache_miss(ptr_t p, hdr_cache_entry *hce, ptr_t source)
 GC_header_cache_miss(ptr_t p, hdr_cache_entry *hce)
 #endif
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   hdr *hhdr;
 
   HC_MISS();
@@ -54,7 +55,7 @@ GC_header_cache_miss(ptr_t p, hdr_cache_entry *hce)
     if (GC_all_interior_pointers) {
       if (hhdr != NULL) {
         /* Pointer to near the start of the large object. */
-        ptr_t current = (ptr_t)GC_find_starting_hblk(HBLKPTR(p), &hhdr);
+        ptr_t current = (ptr_t)GC_find_starting_hblk(mctx, HBLKPTR(p), &hhdr);
 
         if (hhdr->hb_flags & IGNORE_OFF_PAGE)
           return NULL;
@@ -97,7 +98,7 @@ GC_header_cache_miss(ptr_t p, hdr_cache_entry *hce)
  */
 
 GC_INNER ptr_t
-GC_scratch_alloc(size_t bytes)
+GC_scratch_alloc(struct mgc_arena *mctx, size_t bytes)
 {
   ptr_t result = GC_scratch_free_ptr;
   size_t bytes_to_get;
@@ -115,7 +116,7 @@ GC_scratch_alloc(size_t bytes)
     GC_ASSERT(GC_page_size != 0);
     if (bytes >= MINHINCR * HBLKSIZE) {
       bytes_to_get = ROUNDUP_PAGESIZE_IF_MMAP(bytes);
-      result = GC_os_get_mem(bytes_to_get);
+      result = GC_os_get_mem(mctx, bytes_to_get);
       if (result != NULL) {
         /* No update of scratch free area pointer; get memory directly. */
 #ifdef USE_SCRATCH_LAST_END_PTR
@@ -132,13 +133,13 @@ GC_scratch_alloc(size_t bytes)
     /* This is rounded up for a safety reason. */
     bytes_to_get = ROUNDUP_PAGESIZE_IF_MMAP(MINHINCR * HBLKSIZE);
 
-    result = GC_os_get_mem(bytes_to_get);
+    result = GC_os_get_mem(mctx, bytes_to_get);
     if (UNLIKELY(NULL == result)) {
       WARN("Out of memory - trying to allocate requested amount"
            " (%" WARN_PRIuPTR " bytes)...\n",
            bytes);
       bytes_to_get = ROUNDUP_PAGESIZE_IF_MMAP(bytes);
-      result = GC_os_get_mem(bytes_to_get);
+      result = GC_os_get_mem(mctx, bytes_to_get);
       if (result != NULL) {
 #ifdef USE_SCRATCH_LAST_END_PTR
         GC_scratch_last_end_addr = ADDR(result) + bytes;
@@ -159,13 +160,13 @@ GC_scratch_alloc(size_t bytes)
 
 /* Return an uninitialized header. */
 static hdr *
-alloc_hdr(void)
+alloc_hdr(struct mgc_arena *mctx)
 {
   hdr *result;
 
   GC_ASSERT(I_HOLD_LOCK());
   if (NULL == GC_hdr_free_list) {
-    result = (hdr *)GC_scratch_alloc(sizeof(hdr));
+    result = (hdr *)GC_scratch_alloc(mctx, sizeof(hdr));
   } else {
     result = GC_hdr_free_list;
     GC_hdr_free_list = (hdr *)result->hb_next;
@@ -174,7 +175,7 @@ alloc_hdr(void)
 }
 
 GC_INLINE void
-free_hdr(hdr *hhdr)
+free_hdr(struct mgc_arena *mctx, hdr *hhdr)
 {
   hhdr->hb_next = (struct hblk *)GC_hdr_free_list;
   GC_hdr_free_list = hhdr;
@@ -187,13 +188,13 @@ word GC_hdr_cache_misses = 0;
 #endif
 
 GC_INNER void
-GC_init_headers(void)
+GC_init_headers(struct mgc_arena *mctx)
 {
   unsigned i;
 
   GC_ASSERT(I_HOLD_LOCK());
   GC_ASSERT(NULL == GC_all_nils);
-  GC_all_nils = (bottom_index *)GC_scratch_alloc(sizeof(bottom_index));
+  GC_all_nils = (bottom_index *)GC_scratch_alloc(mctx, sizeof(bottom_index));
   if (GC_all_nils == NULL) {
     GC_err_printf("Insufficient memory for GC_all_nils\n");
     EXIT();
@@ -209,7 +210,7 @@ GC_init_headers(void)
  * Returns `FALSE` on failure.
  */
 static GC_bool
-get_index(word addr)
+get_index(struct mgc_arena *mctx, word addr)
 {
   word hi = addr >> (LOG_BOTTOM_SZ + LOG_HBLKSIZE);
   bottom_index *r;
@@ -231,7 +232,7 @@ get_index(word addr)
     return TRUE;
   i = hi;
 #endif
-  r = (bottom_index *)GC_scratch_alloc(sizeof(bottom_index));
+  r = (bottom_index *)GC_scratch_alloc(mctx, sizeof(bottom_index));
   if (UNLIKELY(NULL == r))
     return FALSE;
   BZERO(r, sizeof(bottom_index));
@@ -262,15 +263,15 @@ get_index(word addr)
 }
 
 GC_INNER hdr *
-GC_install_header(const struct hblk *h)
+GC_install_header(struct mgc_arena *mctx, const struct hblk *h)
 {
   hdr *result;
 
   GC_ASSERT(I_HOLD_LOCK());
-  if (UNLIKELY(!get_index(ADDR(h))))
+  if (UNLIKELY(!get_index(mctx, ADDR(h))))
     return NULL;
 
-  result = alloc_hdr();
+  result = alloc_hdr(mctx);
   if (LIKELY(result != NULL)) {
     GC_ASSERT(!IS_FORWARDING_ADDR_OR_NIL(result));
     SET_HDR(h, result);
@@ -282,18 +283,18 @@ GC_install_header(const struct hblk *h)
 }
 
 GC_INNER GC_bool
-GC_install_counts(struct hblk *h, size_t sz /* bytes */)
+GC_install_counts(struct mgc_arena *mctx, struct hblk *h, size_t sz /* bytes */)
 {
   struct hblk *hbp;
 
   for (hbp = h; ADDR_LT((ptr_t)hbp, (ptr_t)h + sz); hbp += BOTTOM_SZ) {
-    if (!get_index(ADDR(hbp)))
+    if (!get_index(mctx, ADDR(hbp)))
       return FALSE;
     /* Is overflow of `hbp` expected? */
     if (ADDR(hbp) > GC_WORD_MAX - (word)BOTTOM_SZ * HBLKSIZE)
       break;
   }
-  if (!get_index(ADDR(h) + sz - 1))
+  if (!get_index(mctx, ADDR(h) + sz - 1))
     return FALSE;
 
   GC_ASSERT(!IS_FORWARDING_ADDR_OR_NIL(HDR(h)));
@@ -306,16 +307,16 @@ GC_install_counts(struct hblk *h, size_t sz /* bytes */)
 }
 
 GC_INNER void
-GC_remove_header(const struct hblk *h)
+GC_remove_header(struct mgc_arena *mctx, const struct hblk *h)
 {
   hdr **ha;
   GET_HDR_ADDR(h, ha);
-  free_hdr(*ha);
+  free_hdr(mctx, *ha);
   *ha = NULL;
 }
 
 GC_INNER void
-GC_remove_counts(const struct hblk *h, size_t sz /* bytes */)
+GC_remove_counts(struct mgc_arena *mctx, const struct hblk *h, size_t sz /* bytes */)
 {
   const struct hblk *hbp;
 
@@ -340,6 +341,7 @@ GC_remove_counts(const struct hblk *h, size_t sz /* bytes */)
 GC_API void GC_CALL
 GC_apply_to_all_blocks(GC_walk_hblk_fn fn, void *client_data)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   bottom_index *bi;
 
   for (bi = GC_all_bottom_indices; bi != NULL; bi = bi->asc_link) {
@@ -362,7 +364,7 @@ GC_apply_to_all_blocks(GC_walk_hblk_fn fn, void *client_data)
 }
 
 GC_INNER struct hblk *
-GC_next_block(const struct hblk *h, GC_bool allow_free)
+GC_next_block(struct mgc_arena *mctx, const struct hblk *h, GC_bool allow_free)
 {
   REGISTER bottom_index *bi;
   REGISTER size_t j = (size_t)(ADDR(h) >> LOG_HBLKSIZE) & (BOTTOM_SZ - 1);
@@ -398,7 +400,7 @@ GC_next_block(const struct hblk *h, GC_bool allow_free)
 }
 
 GC_INNER struct hblk *
-GC_prev_block(const struct hblk *h)
+GC_prev_block(struct mgc_arena *mctx, const struct hblk *h)
 {
   bottom_index *bi;
   GC_signed_word j = (ADDR(h) >> LOG_HBLKSIZE) & (BOTTOM_SZ - 1);

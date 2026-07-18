@@ -90,7 +90,7 @@ GC_get_mprotect_vdb_allowed(void)
  * or we encounter EOF (end of file) or an error.
  */
 STATIC ssize_t
-GC_repeat_read(int f, char *buf, size_t count)
+GC_repeat_read(struct mgc_arena *mctx, int f, char *buf, size_t count)
 {
   size_t num_read = 0;
 
@@ -123,7 +123,7 @@ GC_repeat_read(int f, char *buf, size_t count)
  * for `/proc/self/maps` file.
  */
 STATIC size_t
-GC_get_file_len(int f)
+GC_get_file_len(struct mgc_arena *mctx, int f)
 {
   size_t total = 0;
 #    define GET_FILE_LEN_BUF_SZ 500
@@ -145,7 +145,7 @@ GC_get_file_len(int f)
 }
 
 STATIC size_t
-GC_get_maps_len(void)
+GC_get_maps_len(struct mgc_arena *mctx)
 {
   int f = open("/proc/self/maps", O_RDONLY);
   size_t result;
@@ -154,14 +154,14 @@ GC_get_maps_len(void)
     /* Treat missing file as empty. */
     return 0;
   }
-  result = GC_get_file_len(f);
+  result = GC_get_file_len(mctx, f);
   close(f);
   return result;
 }
 #  endif /* !SINGLE_THREADED_PROCESS */
 
 GC_INNER const char *
-GC_get_maps(void)
+GC_get_maps(struct mgc_arena *mctx)
 {
   ssize_t result;
   size_t maps_size;
@@ -188,7 +188,7 @@ GC_get_maps(void)
 
 #  ifndef SINGLE_THREADED_PROCESS
   /* Determine the initial size of `/proc/self/maps` file. */
-  maps_size = GC_get_maps_len();
+  maps_size = GC_get_maps_len(mctx);
   if (0 == maps_size)
     ABORT("Cannot determine length of /proc/self/maps");
 #  else
@@ -208,7 +208,7 @@ GC_get_maps(void)
       /* Grow only by powers of 2, since we leak "too small" buffers. */
       while (maps_size > GC_maps_buf_sz_m1)
         GC_maps_buf_sz_m1 = (GC_maps_buf_sz_m1 << 1) + 1;
-      GC_maps_buf = GC_scratch_alloc(GC_maps_buf_sz_m1 + 1);
+      GC_maps_buf = GC_scratch_alloc(mctx, GC_maps_buf_sz_m1 + 1);
       if (NULL == GC_maps_buf)
         ABORT_ARG1("Insufficient space for /proc/self/maps buffer",
                    ", %lu bytes requested",
@@ -218,7 +218,7 @@ GC_get_maps(void)
        * Recompute initial length, since we allocated.
        * This can only happen a few times per program execution.
        */
-      maps_size = GC_get_maps_len();
+      maps_size = GC_get_maps_len(mctx);
       if (0 == maps_size)
         ABORT("Cannot determine length of /proc/self/maps");
 #  endif
@@ -232,7 +232,7 @@ GC_get_maps(void)
 #  endif
     maps_size = 0;
     do {
-      result = GC_repeat_read(f, GC_maps_buf, GC_maps_buf_sz_m1);
+      result = GC_repeat_read(mctx, f, GC_maps_buf, GC_maps_buf_sz_m1);
       if (result < 0) {
         ABORT_ARG1("Failed to read /proc/self/maps", ": errno= %d", errno);
       }
@@ -276,7 +276,7 @@ GC_get_maps(void)
 
 #  if defined(CHECK_SOFT_VDB) && defined(MPROTECT_VDB) || defined(INCLUDE_LINUX_THREAD_DESCR) || defined(IA64) || defined(REDIR_MALLOC_AND_LINUX_THREADS) || defined(USE_PROC_FOR_LIBRARIES)
 GC_INNER const char *
-GC_parse_map_entry(const char *maps_ptr, ptr_t *p_start, ptr_t *p_end,
+GC_parse_map_entry(struct mgc_arena *mctx, const char *maps_ptr, ptr_t *p_start, ptr_t *p_end,
                    const char **p_prot, unsigned *p_maj_dev,
                    const char **p_mapping_name)
 {
@@ -334,7 +334,7 @@ GC_parse_map_entry(const char *maps_ptr, ptr_t *p_start, ptr_t *p_end,
 
 #  if defined(IA64) || defined(INCLUDE_LINUX_THREAD_DESCR) || (defined(CHECK_SOFT_VDB) && defined(MPROTECT_VDB))
 GC_INNER GC_bool
-GC_enclosing_writable_mapping(ptr_t addr, ptr_t *startp, ptr_t *endp)
+GC_enclosing_writable_mapping(struct mgc_arena *mctx, ptr_t addr, ptr_t *startp, ptr_t *endp)
 {
   const char *prot;
   ptr_t my_start, my_end;
@@ -342,9 +342,9 @@ GC_enclosing_writable_mapping(ptr_t addr, ptr_t *startp, ptr_t *endp)
   unsigned maj_dev;
 
   GC_ASSERT(I_HOLD_LOCK());
-  maps_ptr = GC_get_maps();
+  maps_ptr = GC_get_maps(mctx);
   for (;;) {
-    maps_ptr = GC_parse_map_entry(maps_ptr, &my_start, &my_end, &prot,
+    maps_ptr = GC_parse_map_entry(mctx, maps_ptr, &my_start, &my_end, &prot,
                                   &maj_dev, NULL);
     if (NULL == maps_ptr)
       break;
@@ -363,7 +363,7 @@ GC_enclosing_writable_mapping(ptr_t addr, ptr_t *startp, ptr_t *endp)
 
 #  ifdef REDIR_MALLOC_AND_LINUX_THREADS
 GC_INNER GC_bool
-GC_text_mapping(const char *nm, ptr_t *startp, ptr_t *endp)
+GC_text_mapping(struct mgc_arena *mctx, const char *nm, ptr_t *startp, ptr_t *endp)
 {
   size_t nm_len;
   const char *prot, *map_path;
@@ -372,10 +372,10 @@ GC_text_mapping(const char *nm, ptr_t *startp, ptr_t *endp)
   const char *maps_ptr;
 
   GC_ASSERT(I_HOLD_LOCK());
-  maps_ptr = GC_get_maps();
+  maps_ptr = GC_get_maps(mctx);
   nm_len = strlen(nm);
   for (;;) {
-    maps_ptr = GC_parse_map_entry(maps_ptr, &my_start, &my_end, &prot,
+    maps_ptr = GC_parse_map_entry(mctx, maps_ptr, &my_start, &my_end, &prot,
                                   &maj_dev, &map_path);
     if (NULL == maps_ptr)
       break;
@@ -431,7 +431,7 @@ EXTERN_C_END
 ptr_t GC_data_start = NULL;
 
 GC_INNER void
-GC_init_linux_data_start(void)
+GC_init_linux_data_start(struct mgc_arena *mctx)
 {
   ptr_t data_end = DATAEND;
 
@@ -467,7 +467,7 @@ GC_init_linux_data_start(void)
     return;
   }
 
-  GC_data_start = (ptr_t)GC_find_limit(data_end, FALSE);
+  GC_data_start = (ptr_t)GC_find_limit(mctx, data_end, FALSE);
 }
 #endif /* SEARCH_FOR_DATA_START */
 
@@ -523,7 +523,7 @@ GC_INNER SYSTEM_INFO GC_sysinfo;
  * then `*base` becomes the beginning of the allocation region containing `p`.
  */
 STATIC word
-GC_get_writable_length(ptr_t p, ptr_t *base)
+GC_get_writable_length(struct mgc_arena *mctx, ptr_t p, ptr_t *base)
 {
   MEMORY_BASIC_INFORMATION buf;
   word result;
@@ -555,14 +555,14 @@ GC_get_stack_base(struct GC_stack_base *sb)
    * before the collector is initialized).
    */
   if (!GC_page_size)
-    GC_setpagesize();
+    GC_setpagesize(mctx);
 
-  trunc_sp = PTR_ALIGN_DOWN(GC_approx_sp(), GC_page_size);
+  trunc_sp = PTR_ALIGN_DOWN(GC_approx_sp(mctx), GC_page_size);
   /*
    * FIXME: This will not work if called from a deeply recursive
    * client code (and the committed stack space has grown).
    */
-  size = GC_get_writable_length(trunc_sp, 0);
+  size = GC_get_writable_length(mctx, trunc_sp, 0);
   GC_ASSERT(size != 0);
   sb->mem_base = trunc_sp + size;
   return GC_SUCCESS;
@@ -591,7 +591,7 @@ GC_get_stack_base(struct GC_stack_base *sb)
 #endif /* !ANY_MSWIN && OS2 */
 
 GC_INNER void
-GC_setpagesize(void)
+GC_setpagesize(struct mgc_arena *mctx)
 {
 #ifdef ANY_MSWIN
   GetSystemInfo(&GC_sysinfo);
@@ -668,7 +668,7 @@ static GC_fault_handler_t old_bus_hand;
 #  endif /* !USE_SEGV_SIGACT */
 
 GC_INNER void
-GC_set_and_save_fault_handler(GC_fault_handler_t h)
+GC_set_and_save_fault_handler(struct mgc_arena *mctx, GC_fault_handler_t h)
 {
 #  ifdef USE_SEGV_SIGACT
   struct sigaction act;
@@ -711,18 +711,18 @@ GC_fault_handler(int sig)
 }
 
 GC_INNER void
-GC_setup_temporary_fault_handler(void)
+GC_setup_temporary_fault_handler(struct mgc_arena *mctx)
 {
   /*
    * Handler is process-wide, so this should only happen in one thread
    * at a time.
    */
   GC_ASSERT(I_HOLD_LOCK());
-  GC_set_and_save_fault_handler(GC_fault_handler);
+  GC_set_and_save_fault_handler(mctx, GC_fault_handler);
 }
 
 GC_INNER void
-GC_reset_fault_handler(void)
+GC_reset_fault_handler(struct mgc_arena *mctx)
 {
 #  ifdef USE_SEGV_SIGACT
   (void)sigaction(SIGSEGV, &old_segv_act, NULL);
@@ -749,7 +749,7 @@ GC_reset_fault_handler(void)
  */
 GC_ATTR_NO_SANITIZE_ADDR
 STATIC ptr_t
-GC_find_limit_with_bound(ptr_t p, GC_bool up, ptr_t bound)
+GC_find_limit_with_bound(struct mgc_arena *mctx, ptr_t p, GC_bool up, ptr_t bound)
 {
   /*
    * This is safer if `static`, since otherwise it may not be preserved
@@ -762,7 +762,7 @@ GC_find_limit_with_bound(ptr_t p, GC_bool up, ptr_t bound)
                : ADDR(bound) <= ~(word)MIN_PAGE_SIZE);
   GC_ASSERT(I_HOLD_LOCK());
   result = PTR_ALIGN_DOWN(p, MIN_PAGE_SIZE);
-  GC_setup_temporary_fault_handler();
+  GC_setup_temporary_fault_handler(mctx);
   if (SETJMP(GC_jmp_buf) == 0) {
     for (;;) {
       if (up) {
@@ -791,12 +791,12 @@ GC_find_limit_with_bound(ptr_t p, GC_bool up, ptr_t bound)
       CHECK_MEMORY_READ(result);
     }
   }
-  GC_reset_fault_handler();
+  GC_reset_fault_handler(mctx);
   return up ? result : result + MIN_PAGE_SIZE;
 }
 
 void *
-GC_find_limit(void *p, int up)
+GC_find_limit(struct mgc_arena *mctx, void *p, int up)
 {
   ptr_t bound;
 
@@ -806,7 +806,7 @@ GC_find_limit(void *p, int up)
 #  else
   bound = up ? MAKE_CPTR(GC_WORD_MAX) : NULL;
 #  endif
-  return GC_find_limit_with_bound((ptr_t)p, up != 0, bound);
+  return GC_find_limit_with_bound(mctx, (ptr_t)p, up != 0, bound);
 }
 #endif /* NEED_FIND_LIMIT || USE_PROC_FOR_LIBRARIES */
 
@@ -828,7 +828,7 @@ EXTERN_C_END
 #    endif
 
 static ptr_t
-os_main_stackbottom(void)
+os_main_stackbottom(struct mgc_arena *mctx)
 {
   /*
    * We read the stack bottom value from `/proc/self/stat` file.
@@ -858,7 +858,7 @@ os_main_stackbottom(void)
   f = open("/proc/self/stat", O_RDONLY);
   if (-1 == f)
     ABORT_ARG1("Could not open /proc/self/stat", ": errno= %d", errno);
-  len = GC_repeat_read(f, (char *)stat_buf, sizeof(stat_buf));
+  len = GC_repeat_read(mctx, f, (char *)stat_buf, sizeof(stat_buf));
   if (len < 0)
     ABORT_ARG1("Failed to read /proc/self/stat", ": errno= %d", errno);
   close(f);
@@ -920,7 +920,7 @@ os_main_stackbottom(void)
 #  endif
 
 GC_INNER ptr_t
-GC_get_main_stack_base(void)
+GC_get_main_stack_base(struct mgc_arena *mctx)
 {
   ptr_t result;
 #  if (defined(HAVE_PTHREAD_ATTR_GET_NP) || defined(HAVE_PTHREAD_GETATTR_NP)) && (defined(USE_GET_STACKBASE_FOR_MAIN) || (defined(THREADS) && !defined(REDIRECT_MALLOC)))
@@ -956,20 +956,20 @@ GC_get_main_stack_base(void)
 #    ifdef HEURISTIC1
 #      define STACKBOTTOM_ALIGNMENT_M1 ((word)STACK_GRAN - 1)
 #      ifdef STACK_GROWS_UP
-  result = PTR_ALIGN_DOWN(GC_approx_sp(), STACKBOTTOM_ALIGNMENT_M1 + 1);
+  result = PTR_ALIGN_DOWN(GC_approx_sp(mctx), STACKBOTTOM_ALIGNMENT_M1 + 1);
 #      else
-  result = PTR_ALIGN_UP(GC_approx_sp(), STACKBOTTOM_ALIGNMENT_M1 + 1);
+  result = PTR_ALIGN_UP(GC_approx_sp(mctx), STACKBOTTOM_ALIGNMENT_M1 + 1);
 #      endif
 #    elif defined(SPECIFIC_MAIN_STACKBOTTOM)
-  result = os_main_stackbottom();
+  result = os_main_stackbottom(mctx);
 #    elif defined(HEURISTIC2)
   {
-    ptr_t sp = GC_approx_sp();
+    ptr_t sp = GC_approx_sp(mctx);
 
 #      ifdef STACK_GROWS_UP
-    result = (ptr_t)GC_find_limit(sp, FALSE);
+    result = (ptr_t)GC_find_limit(mctx, sp, FALSE);
 #      else
-    result = (ptr_t)GC_find_limit(sp, TRUE /* `up` */);
+    result = (ptr_t)GC_find_limit(mctx, sp, TRUE /* `up` */);
 #      endif
 #      ifdef HEURISTIC2_LIMIT
     if (HOTTER_THAN(HEURISTIC2_LIMIT, result)
@@ -987,7 +987,7 @@ GC_get_main_stack_base(void)
     result = MAKE_CPTR((GC_signed_word)(-sizeof(ptr_t)));
 #    endif
 #  endif
-  GC_ASSERT(HOTTER_THAN(GC_approx_sp(), result));
+  GC_ASSERT(HOTTER_THAN(GC_approx_sp(mctx), result));
   return result;
 }
 #  define GET_MAIN_STACKBASE_SPECIAL
@@ -1004,6 +1004,7 @@ GC_get_main_stack_base(void)
 GC_API int GC_CALL
 GC_get_stack_base(struct GC_stack_base *b)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   IF_CANCEL(int cancel_state;)
 
   /*
@@ -1017,9 +1018,9 @@ GC_get_stack_base(struct GC_stack_base *b)
   /* TODO: `DISABLE_CANCEL` may be unnecessary? */
   DISABLE_CANCEL(cancel_state);
 #    ifdef STACK_GROWS_UP
-  b->mem_base = GC_find_limit(GC_approx_sp(), FALSE);
+  b->mem_base = GC_find_limit(mctx, GC_approx_sp(mctx), FALSE);
 #    else
-  b->mem_base = GC_find_limit(GC_approx_sp(), TRUE /* `up` */);
+  b->mem_base = GC_find_limit(mctx, GC_approx_sp(mctx), TRUE /* `up` */);
 #    endif
   RESTORE_CANCEL(cancel_state);
   UNLOCK();
@@ -1030,7 +1031,7 @@ GC_API int GC_CALL
 GC_get_stack_base(struct GC_stack_base *b)
 {
 #    if defined(GET_MAIN_STACKBASE_SPECIAL) && !defined(THREADS) && !defined(IA64)
-  b->mem_base = GC_get_main_stack_base();
+  b->mem_base = GC_get_main_stack_base(mctx);
   return GC_SUCCESS;
 #    else
   UNUSED_ARG(b);
@@ -1043,14 +1044,14 @@ GC_get_stack_base(struct GC_stack_base *b)
 
 #ifndef GET_MAIN_STACKBASE_SPECIAL
 GC_INNER ptr_t
-GC_get_main_stack_base(void)
+GC_get_main_stack_base(struct mgc_arena *mctx)
 {
   /* Default implementation. */
   struct GC_stack_base sb;
 
   if (GC_get_stack_base(&sb) != GC_SUCCESS)
     ABORT("GC_get_stack_base failed");
-  GC_ASSERT(HOTTER_THAN(GC_approx_sp(), (ptr_t)sb.mem_base));
+  GC_ASSERT(HOTTER_THAN(GC_approx_sp(mctx), (ptr_t)sb.mem_base));
   return (ptr_t)sb.mem_base;
 }
 #endif /* !GET_MAIN_STACKBASE_SPECIAL */
@@ -1081,7 +1082,7 @@ GC_INNER GC_bool GC_no_win32_dlls = FALSE;
 GC_INNER GC_bool GC_wnt = FALSE;
 
 GC_INNER void
-GC_init_win32(void)
+GC_init_win32(struct mgc_arena *mctx)
 {
   /*
    * Set `GC_wnt`.  If we are running under win32s, assume that no DLL file
@@ -1108,7 +1109,7 @@ GC_init_win32(void)
  * Assumes `VirtualQuery()` returns correct information for `start`.
  */
 STATIC ptr_t
-GC_least_described_address(ptr_t start)
+GC_least_described_address(struct mgc_arena *mctx, ptr_t start)
 {
   ptr_t limit = (ptr_t)GC_sysinfo.lpMinimumApplicationAddress;
   ptr_t p = PTR_ALIGN_DOWN(start, GC_page_size);
@@ -1134,7 +1135,7 @@ GC_least_described_address(ptr_t start)
 }
 
 STATIC void
-GC_register_root_section(ptr_t static_root)
+GC_register_root_section(struct mgc_arena *mctx, ptr_t static_root)
 {
   ptr_t p, base, limit;
 
@@ -1142,14 +1143,14 @@ GC_register_root_section(ptr_t static_root)
   if (!GC_no_win32_dlls)
     return;
 
-  p = GC_least_described_address(static_root);
+  p = GC_least_described_address(mctx, static_root);
   base = limit = p;
   while (ADDR_LT(p, (ptr_t)GC_sysinfo.lpMaximumApplicationAddress)) {
     MEMORY_BASIC_INFORMATION buf;
     size_t result = VirtualQuery((LPVOID)p, &buf, sizeof(buf));
 
     if (result != sizeof(buf) || NULL == buf.AllocationBase
-        || GC_is_heap_base(buf.AllocationBase))
+        || GC_is_heap_base(mctx, buf.AllocationBase))
       break;
     if (ADDR(p) > GC_WORD_MAX - buf.RegionSize) {
       /* Avoid overflow. */
@@ -1158,7 +1159,7 @@ GC_register_root_section(ptr_t static_root)
     if (buf.State == MEM_COMMIT && is_writable(buf.Protect)) {
       if (p != limit) {
         if (base != limit)
-          GC_add_roots_inner(base, limit, FALSE);
+          GC_add_roots_inner(mctx, base, limit, FALSE);
         base = p;
       }
       limit = p + buf.RegionSize;
@@ -1166,7 +1167,7 @@ GC_register_root_section(ptr_t static_root)
     p += buf.RegionSize;
   }
   if (base != limit)
-    GC_add_roots_inner(base, limit, FALSE);
+    GC_add_roots_inner(mctx, base, limit, FALSE);
 }
 #  endif /* MSWIN32 && !GC_WINNT */
 
@@ -1191,7 +1192,7 @@ STATIC size_t GC_max_root_size = GC_INITIAL_MAX_ROOT_SIZE;
  * know about?
  */
 STATIC GC_bool
-GC_is_malloc_heap_base(const void *p)
+GC_is_malloc_heap_base(struct mgc_arena *mctx, const void *p)
 {
   const struct GC_malloc_heap_list *q;
 
@@ -1203,7 +1204,7 @@ GC_is_malloc_heap_base(const void *p)
 }
 
 STATIC void *
-GC_get_allocation_base(void *p)
+GC_get_allocation_base(struct mgc_arena *mctx, void *p)
 {
   MEMORY_BASIC_INFORMATION buf;
   size_t result = VirtualQuery(p, &buf, sizeof(buf));
@@ -1215,7 +1216,7 @@ GC_get_allocation_base(void *p)
 }
 
 GC_INNER void
-GC_add_current_malloc_heap(void)
+GC_add_current_malloc_heap(struct mgc_arena *mctx)
 {
   struct GC_malloc_heap_list *new_l;
   void *candidate;
@@ -1232,8 +1233,8 @@ GC_add_current_malloc_heap(void)
   /* Explicitly set to suppress "maybe-uninitialized" gcc warning. */
   new_l->allocation_base = NULL;
 
-  candidate = GC_get_allocation_base(new_l);
-  if (GC_is_malloc_heap_base(candidate)) {
+  candidate = GC_get_allocation_base(mctx, new_l);
+  if (GC_is_malloc_heap_base(mctx, candidate)) {
     /* Try a little harder to find `malloc` heap. */
     size_t req_size = 10000;
 
@@ -1244,12 +1245,12 @@ GC_add_current_malloc_heap(void)
         free(new_l);
         return;
       }
-      candidate = GC_get_allocation_base(p);
+      candidate = GC_get_allocation_base(mctx, p);
       free(p);
       req_size *= 2;
-    } while (GC_is_malloc_heap_base(candidate)
+    } while (GC_is_malloc_heap_base(mctx, candidate)
              && req_size < GC_max_root_size / 10 && req_size < 500000);
-    if (GC_is_malloc_heap_base(candidate)) {
+    if (GC_is_malloc_heap_base(mctx, candidate)) {
       free(new_l);
       return;
     }
@@ -1267,7 +1268,7 @@ GC_add_current_malloc_heap(void)
  * to avoid memory leak complains of a dynamic code analysis tool.
  */
 STATIC void
-GC_free_malloc_heap_list(void)
+GC_free_malloc_heap_list(struct mgc_arena *mctx)
 {
   struct GC_malloc_heap_list *q = GC_malloc_heap_l;
 
@@ -1284,14 +1285,14 @@ GC_free_malloc_heap_list(void)
 #  endif /* USE_WINALLOC && !REDIRECT_MALLOC */
 
 GC_INNER GC_bool
-GC_is_heap_base(const void *p)
+GC_is_heap_base(struct mgc_arena *mctx, const void *p)
 {
   size_t i;
 
 #  if defined(USE_WINALLOC) && !defined(REDIRECT_MALLOC)
   if (GC_root_size > GC_max_root_size)
     GC_max_root_size = GC_root_size;
-  if (GC_is_malloc_heap_base(p))
+  if (GC_is_malloc_heap_base(mctx, p))
     return TRUE;
 #  endif
   for (i = 0; i < GC_n_heap_bases; i++) {
@@ -1302,11 +1303,11 @@ GC_is_heap_base(const void *p)
 }
 
 GC_INNER void
-GC_register_data_segments(void)
+GC_register_data_segments(struct mgc_arena *mctx)
 {
 #  if defined(MSWIN32) && !defined(GC_WINNT)
   /* Note: any other GC global variable would fit too. */
-  GC_register_root_section((ptr_t)&GC_pages_executable);
+  GC_register_root_section(mctx, (ptr_t)&GC_pages_executable);
 #  endif
 }
 
@@ -1349,7 +1350,7 @@ ld_cap_search(struct dl_phdr_info *info, size_t size, void *cd)
 }
 
 static ptr_t
-derive_cap_from_ldr(ptr_t range_start, ptr_t range_end)
+derive_cap_from_ldr(struct mgc_arena *mctx, ptr_t range_start, ptr_t range_end)
 {
   word scan_start = ADDR(range_start);
   word scan_end = ADDR(range_end);
@@ -1376,17 +1377,17 @@ derive_cap_from_ldr(ptr_t range_start, ptr_t range_end)
 #  endif /* CHERI_PURECAP */
 
 GC_INNER ptr_t
-GC_SysVGetDataStart(size_t max_page_size, ptr_t etext_ptr)
+GC_SysVGetDataStart(struct mgc_arena *mctx, size_t max_page_size, ptr_t etext_ptr)
 {
   volatile ptr_t result;
 
   GC_ASSERT(max_page_size % ALIGNMENT == 0);
   result = PTR_ALIGN_UP(etext_ptr, ALIGNMENT);
 #  ifdef CHERI_PURECAP
-  result = derive_cap_from_ldr(result, DATAEND);
+  result = derive_cap_from_ldr(mctx, result, DATAEND);
 #  endif
 
-  GC_setup_temporary_fault_handler();
+  GC_setup_temporary_fault_handler(mctx);
   if (SETJMP(GC_jmp_buf) == 0) {
     /*
      * Note that this is not equivalent to just adding `max_page_size` to
@@ -1397,9 +1398,9 @@ GC_SysVGetDataStart(size_t max_page_size, ptr_t etext_ptr)
 
     result = next_page + (ADDR(result) & ((word)max_page_size - 1));
     CHECK_MEMORY_WRITE(result);
-    GC_reset_fault_handler();
+    GC_reset_fault_handler(mctx);
   } else {
-    GC_reset_fault_handler();
+    GC_reset_fault_handler(mctx);
     /*
      * We got here via a `longjmp`.  The address is not readable.
      * This is known to happen under Solaris 2.4 with gcc, which places
@@ -1408,10 +1409,10 @@ GC_SysVGetDataStart(size_t max_page_size, ptr_t etext_ptr)
      * and `data` segments, so plan A brought us something.
      */
 #  ifdef CHERI_PURECAP
-    result = (ptr_t)GC_find_limit(cheri_address_set(result, ADDR(DATAEND)),
+    result = (ptr_t)GC_find_limit(mctx, cheri_address_set(result, ADDR(DATAEND)),
                                   FALSE);
 #  else
-    result = (ptr_t)GC_find_limit(DATAEND, FALSE);
+    result = (ptr_t)GC_find_limit(mctx, DATAEND, FALSE);
 #  endif
   }
   return (ptr_t)CAST_AWAY_VOLATILE_PVOID(result);
@@ -1420,7 +1421,7 @@ GC_SysVGetDataStart(size_t max_page_size, ptr_t etext_ptr)
 
 #if   !defined(ANY_MSWIN)
 GC_INNER void
-GC_register_data_segments(void)
+GC_register_data_segments(struct mgc_arena *mctx)
 {
   GC_ASSERT(I_HOLD_LOCK());
 #  if !defined(DYNAMIC_LOADING) && defined(GC_DONT_REGISTER_MAIN_STATIC_DATA)
@@ -1440,12 +1441,12 @@ GC_register_data_segments(void)
     ABORT_ARG2("Wrong DATASTART/END pair", ": %p .. %p", (void *)DATASTART,
                (void *)DATAEND);
   }
-  GC_add_roots_inner(DATASTART, DATAEND, FALSE);
+  GC_add_roots_inner(mctx, DATASTART, DATAEND, FALSE);
 #    ifdef GC_HAVE_DATAREGION2
   if (ADDR(DATASTART2) - 1U >= ADDR(DATAEND2))
     ABORT_ARG2("Wrong DATASTART/END2 pair", ": %p .. %p", (void *)DATASTART2,
                (void *)DATAEND2);
-  GC_add_roots_inner(DATASTART2, DATAEND2, FALSE);
+  GC_add_roots_inner(mctx, DATASTART2, DATAEND2, FALSE);
 #    endif
 #  endif
   /*
@@ -1487,7 +1488,7 @@ static int zero_fd = -1;
 
 
 STATIC void *
-GC_unix_mmap_get_mem(size_t bytes)
+GC_unix_mmap_get_mem(struct mgc_arena *mctx, size_t bytes)
 {
   void *result;
   static word last_addr = HEAP_START;
@@ -1538,7 +1539,7 @@ GC_unix_mmap_get_mem(size_t bytes)
      * so we cannot repeat.
      */
     (void)munmap(result, ~(GC_page_size - 1) - (size_t)ADDR(result));
-    return GC_unix_mmap_get_mem(bytes);
+    return GC_unix_mmap_get_mem(mctx, bytes);
   }
 #      endif
   if ((ADDR(result) % HBLKSIZE) != 0)
@@ -1553,15 +1554,15 @@ GC_unix_mmap_get_mem(size_t bytes)
 #  if defined(USE_MMAP)
 
 GC_INNER void *
-GC_unix_get_mem(size_t bytes)
+GC_unix_get_mem(struct mgc_arena *mctx, size_t bytes)
 {
-  return GC_unix_mmap_get_mem(bytes);
+  return GC_unix_mmap_get_mem(mctx, bytes);
 }
 
 #  else /* !USE_MMAP */
 
 STATIC void *
-GC_unix_sbrk_get_mem(size_t bytes)
+GC_unix_sbrk_get_mem(struct mgc_arena *mctx, size_t bytes)
 {
   void *result;
 
@@ -1601,7 +1602,7 @@ out:
 }
 
 GC_INNER void *
-GC_unix_get_mem(size_t bytes)
+GC_unix_get_mem(struct mgc_arena *mctx, size_t bytes)
 {
 #    if defined(MMAP_SUPPORTED)
   /* By default, we try both `sbrk` and `mmap`, in that order. */
@@ -1613,21 +1614,21 @@ GC_unix_get_mem(size_t bytes)
      * If the allocated memory should have the execute permission,
      * then `sbrk()` cannot be used.
      */
-    return GC_unix_mmap_get_mem(bytes);
+    return GC_unix_mmap_get_mem(mctx, bytes);
   }
   if (!sbrk_failed)
-    result = GC_unix_sbrk_get_mem(bytes);
+    result = GC_unix_sbrk_get_mem(mctx, bytes);
   if (NULL == result) {
     sbrk_failed = TRUE;
-    result = GC_unix_mmap_get_mem(bytes);
+    result = GC_unix_mmap_get_mem(mctx, bytes);
     if (NULL == result) {
       /* Try `sbrk()` again, in case `sbrk` memory became available. */
-      result = GC_unix_sbrk_get_mem(bytes);
+      result = GC_unix_sbrk_get_mem(mctx, bytes);
     }
   }
   return result;
 #    else /* !MMAP_SUPPORTED */
-  return GC_unix_sbrk_get_mem(bytes);
+  return GC_unix_sbrk_get_mem(mctx, bytes);
 #    endif
 }
 
@@ -1653,12 +1654,12 @@ DWORD GC_mem_top_down = MEM_TOP_DOWN;
 #  endif /* !GC_USE_MEM_TOP_DOWN */
 
 GC_INNER void *
-GC_get_mem(size_t bytes)
+GC_get_mem(struct mgc_arena *mctx, size_t bytes)
 {
   void *result;
 
 #  ifndef USE_WINALLOC
-  result = GC_unix_get_mem(bytes);
+  result = GC_unix_get_mem(mctx, bytes);
 #  else
 #    if defined(MSWIN32) && !defined(GC_WINNT)
   if (GLOBAL_ALLOC_TEST) {
@@ -1712,7 +1713,7 @@ GC_API void GC_CALL
 GC_win32_free_heap(void)
 {
 #  if defined(USE_WINALLOC) && !defined(REDIRECT_MALLOC)
-  GC_free_malloc_heap_list();
+  GC_free_malloc_heap_list(mctx);
 #  endif
 #  ifdef CYGWIN
   if (GC_n_heap_bases > 0) {
@@ -1756,7 +1757,7 @@ GC_win32_free_heap(void)
  * Return `NULL` if the block is too small to make this feasible.
  */
 STATIC ptr_t
-GC_unmap_start(ptr_t start, size_t bytes)
+GC_unmap_start(struct mgc_arena *mctx, ptr_t start, size_t bytes)
 {
   ptr_t result;
 
@@ -1775,7 +1776,7 @@ GC_unmap_start(ptr_t start, size_t bytes)
  */
 
 static void
-block_unmap_inner(ptr_t start_addr, size_t len)
+block_unmap_inner(struct mgc_arena *mctx, ptr_t start_addr, size_t len)
 {
   if (NULL == start_addr)
     return;
@@ -1851,25 +1852,25 @@ block_unmap_inner(ptr_t start_addr, size_t len)
 
 /* Compute end address for an unmap operation on the indicated block. */
 GC_INLINE ptr_t
-GC_unmap_end(ptr_t start, size_t bytes)
+GC_unmap_end(struct mgc_arena *mctx, ptr_t start, size_t bytes)
 {
   return (ptr_t)HBLK_PAGE_ALIGNED(start + bytes);
 }
 
 GC_INNER void
-GC_unmap(ptr_t start, size_t bytes)
+GC_unmap(struct mgc_arena *mctx, ptr_t start, size_t bytes)
 {
-  ptr_t start_addr = GC_unmap_start(start, bytes);
-  ptr_t end_addr = GC_unmap_end(start, bytes);
+  ptr_t start_addr = GC_unmap_start(mctx, start, bytes);
+  ptr_t end_addr = GC_unmap_end(mctx, start, bytes);
 
-  block_unmap_inner(start_addr, (size_t)(end_addr - start_addr));
+  block_unmap_inner(mctx, start_addr, (size_t)(end_addr - start_addr));
 }
 
 GC_INNER void
-GC_remap(ptr_t start, size_t bytes)
+GC_remap(struct mgc_arena *mctx, ptr_t start, size_t bytes)
 {
-  ptr_t start_addr = GC_unmap_start(start, bytes);
-  ptr_t end_addr = GC_unmap_end(start, bytes);
+  ptr_t start_addr = GC_unmap_start(mctx, start, bytes);
+  ptr_t end_addr = GC_unmap_end(mctx, start, bytes);
   word len = (word)(end_addr - start_addr);
   if (NULL == start_addr) {
     return;
@@ -1937,20 +1938,20 @@ GC_remap(ptr_t start, size_t bytes)
 }
 
 GC_INNER void
-GC_unmap_gap(ptr_t start1, size_t bytes1, ptr_t start2, size_t bytes2)
+GC_unmap_gap(struct mgc_arena *mctx, ptr_t start1, size_t bytes1, ptr_t start2, size_t bytes2)
 {
-  ptr_t start1_addr = GC_unmap_start(start1, bytes1);
-  ptr_t end1_addr = GC_unmap_end(start1, bytes1);
-  ptr_t start2_addr = GC_unmap_start(start2, bytes2);
+  ptr_t start1_addr = GC_unmap_start(mctx, start1, bytes1);
+  ptr_t end1_addr = GC_unmap_end(mctx, start1, bytes1);
+  ptr_t start2_addr = GC_unmap_start(mctx, start2, bytes2);
   ptr_t start_addr = end1_addr;
   ptr_t end_addr = start2_addr;
 
   GC_ASSERT(start1 + bytes1 == start2);
   if (NULL == start1_addr)
-    start_addr = GC_unmap_start(start1, bytes1 + bytes2);
+    start_addr = GC_unmap_start(mctx, start1, bytes1 + bytes2);
   if (NULL == start2_addr)
-    end_addr = GC_unmap_end(start1, bytes1 + bytes2);
-  block_unmap_inner(start_addr, (size_t)(end_addr - start_addr));
+    end_addr = GC_unmap_end(mctx, start1, bytes1 + bytes2);
+  block_unmap_inner(mctx, start_addr, (size_t)(end_addr - start_addr));
 }
 
 #endif /* USE_MUNMAP */
@@ -1979,7 +1980,7 @@ GC_get_push_other_roots(void)
 
 #if ((defined(SOFT_VDB) || defined(UFFDWP_VDB)) && !defined(NO_LINUX_VER_RUNTIME_CHECK)) || (defined(GLIBC_2_19_TSX_BUG) && defined(GC_PTHREADS_PARAMARK))
 GC_INNER int
-GC_parse_version(int *pminor, const char *pverstr)
+GC_parse_version(struct mgc_arena *mctx, int *pminor, const char *pverstr)
 {
   char *endp;
   unsigned long value = strtoul(pverstr, &endp, 10);
@@ -2009,7 +2010,7 @@ GC_parse_version(int *pminor, const char *pverstr)
 
 /* Ensure the linux (kernel) major/minor version is as given or higher. */
 static GC_bool
-ensure_min_linux_ver(int major, int minor)
+ensure_min_linux_ver(struct mgc_arena *mctx, int major, int minor)
 {
   struct utsname info;
   int actual_major;
@@ -2024,7 +2025,7 @@ ensure_min_linux_ver(int major, int minor)
          info.sysname);
     return FALSE;
   }
-  actual_major = GC_parse_version(&actual_minor, info.release);
+  actual_major = GC_parse_version(mctx, &actual_minor, info.release);
   return actual_major > major
          || (actual_major == major && actual_minor >= minor);
 }
@@ -2093,7 +2094,7 @@ ensure_min_linux_ver(int major, int minor)
 
 #if defined(MPROTECT_VDB) && defined(DARWIN) || defined(UFFDWP_VDB)
 static GC_bool
-create_detached_thread(void *(*start_routine)(void *))
+create_detached_thread(struct mgc_arena *mctx, void *(*start_routine)(void *))
 {
   int res;
   pthread_t thread;
@@ -2151,7 +2152,7 @@ static int uffdwp_fd = -1;
 
 /* Open the `userfaultfd` file descriptor. */
 static GC_bool
-uffdwp_dirty_open_files(void)
+uffdwp_dirty_open_files(struct mgc_arena *mctx)
 {
   struct uffdio_api api;
 
@@ -2195,7 +2196,7 @@ uffdwp_dirty_open_files(void)
 
 /* Protect or unprotect memory pages in `userfaultfd` subsystem. */
 static void
-uffdwp_write_protect(void *start, size_t len, GC_bool allow_write)
+uffdwp_write_protect(struct mgc_arena *mctx, void *start, size_t len, GC_bool allow_write)
 {
   struct uffdio_writeprotect wp;
 
@@ -2264,27 +2265,27 @@ uffdwp_monitor_thread(void *arg)
        * Unprotect the page; this also automatically resolves the fault and
        * wakes the blocked thread (thus, `UFFDIO_CONTINUE` is not needed).
        */
-      uffdwp_write_protect(h, GC_page_size, TRUE);
+      uffdwp_write_protect(mctx, h, GC_page_size, TRUE);
     }
   }
 }
 
 
 GC_INNER GC_bool
-GC_dirty_init(void)
+GC_dirty_init(struct mgc_arena *mctx)
 {
   GC_ASSERT(I_HOLD_LOCK());
   GC_ASSERT(GC_page_size != 0);
 #  ifndef NO_LINUX_VER_RUNTIME_CHECK
-  if (!ensure_min_linux_ver(5, 7)) {
+  if (!ensure_min_linux_ver(mctx, 5, 7)) {
     GC_COND_LOG_PRINTF(
         "Running on old kernel lacking userfaultfd proper support\n");
     return FALSE;
   }
 #  endif
-  if (!uffdwp_dirty_open_files())
+  if (!uffdwp_dirty_open_files(mctx))
     return FALSE;
-  if (UNLIKELY(!create_detached_thread(uffdwp_monitor_thread))) {
+  if (UNLIKELY(!create_detached_thread(mctx, uffdwp_monitor_thread))) {
     WARN("Failed to create userfaultfd monitor thread\n", 0);
     close(uffdwp_fd);
     return FALSE;
@@ -2294,7 +2295,7 @@ GC_dirty_init(void)
 
 /* Lazily register new heap sections. */
 static void
-uffdwp_register_heap_lazy(void)
+uffdwp_register_heap_lazy(struct mgc_arena *mctx)
 {
   size_t i;
 
@@ -2314,15 +2315,15 @@ uffdwp_register_heap_lazy(void)
   GC_uffdwp_registered_sects = GC_n_heap_sects;
 }
 
-#    define REGISTER_HEAP_LAZY() (UNLIKELY(GC_uffdwp_registered_sects < GC_n_heap_sects) ? uffdwp_register_heap_lazy() : (void)0)
-#    define PROTECT(addr, len) uffdwp_write_protect(addr, (size_t)(len), FALSE)
-#    define UNPROTECT(addr, len) uffdwp_write_protect(addr, (size_t)(len), TRUE)
+#    define REGISTER_HEAP_LAZY() (UNLIKELY(GC_uffdwp_registered_sects < GC_n_heap_sects) ? uffdwp_register_heap_lazy(mctx) : (void)0)
+#    define PROTECT(addr, len) uffdwp_write_protect(mctx, addr, (size_t)(len), FALSE)
+#    define UNPROTECT(addr, len) uffdwp_write_protect(mctx, addr, (size_t)(len), TRUE)
 
 #endif /* UFFDWP_VDB */
 
 #if defined(MPROTECT_VDB) || defined(UFFDWP_VDB)
 STATIC void
-GC_protect_heap(void)
+GC_protect_heap(struct mgc_arena *mctx)
 {
   size_t i;
 
@@ -2404,7 +2405,7 @@ GC_protect_heap(void)
 
 #ifndef NO_MANUAL_VDB
 void
-GC_dirty_inner(const void *p)
+GC_dirty_inner(struct mgc_arena *mctx, const void *p)
 {
   size_t index = PHT_HASH(p);
 
@@ -2506,7 +2507,7 @@ GC_save_callers_safe(struct callinfo info[NFRAMES])
 #    if NARGS == 0 && NFRAMES % 2 == 0 /*< no padding */ && defined(GC_HAVE_BUILTIN_BACKTRACE)
 
 GC_INNER void
-GC_save_callers(struct callinfo info[NFRAMES])
+GC_save_callers(struct mgc_arena *mctx, struct callinfo info[NFRAMES])
 {
   void *tmp_info[NFRAMES + 1];
   int npcs, i;
@@ -2537,7 +2538,7 @@ GC_save_callers(struct callinfo info[NFRAMES])
 #  endif /* SAVE_CALL_CHAIN */
 
 GC_INNER void
-GC_print_callers(struct callinfo info[NFRAMES])
+GC_print_callers(struct mgc_arena *mctx, struct callinfo info[NFRAMES])
 {
   int i, reentered;
 #  if defined(AO_HAVE_fetch_and_add1) && defined(AO_HAVE_fetch_and_sub1)
@@ -2741,14 +2742,14 @@ GC_print_callers(struct callinfo info[NFRAMES])
  * for addresses in `FIND_LEAK` output.
  */
 void
-GC_print_address_map(void)
+GC_print_address_map(struct mgc_arena *mctx)
 {
   const char *maps_ptr;
 
   GC_ASSERT(I_HOLD_LOCK());
-  maps_ptr = GC_get_maps();
+  maps_ptr = GC_get_maps(mctx);
   GC_err_printf("---------- Begin address map ----------\n");
-  GC_err_puts(maps_ptr);
+  GC_err_puts(mctx, maps_ptr);
   GC_err_printf("---------- End address map ----------\n");
 }
 #endif /* LINUX && ELF */

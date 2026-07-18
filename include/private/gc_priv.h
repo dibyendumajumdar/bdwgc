@@ -61,6 +61,10 @@
 
 
 #include "gc/gc_mark.h"
+
+/* minigc: threaded context parameter type (defined in gc_arena.h,
+   included at the end of this file). */
+struct mgc_arena;
 #include "gc/gc_tiny_fl.h"
 
 typedef GC_word word;
@@ -373,7 +377,7 @@ EXTERN_C_BEGIN
  * Otherwise: call `(*GC_finalizer_notifier)()` if there are finalizers to
  * be run, and we have not called this procedure yet this collection cycle.
  */
-GC_INNER void GC_notify_or_invoke_finalizers(void);
+GC_INNER void GC_notify_or_invoke_finalizers(struct mgc_arena *mctx);
 
 /*
  * Perform all indicated finalization actions on unmarked objects.
@@ -382,13 +386,13 @@ GC_INNER void GC_notify_or_invoke_finalizers(void);
  * and unreachable objects to be enqueued for finalization.
  * Invoked with the allocator lock held but the world is running.
  */
-GC_INNER void GC_finalize(void);
+GC_INNER void GC_finalize(struct mgc_arena *mctx);
 
 #  ifndef GC_TOGGLE_REFS_NOT_NEEDED
 /* Process the "toggle-refs" before GC starts. */
-GC_INNER void GC_process_togglerefs(void);
+GC_INNER void GC_process_togglerefs(struct mgc_arena *mctx);
 #  endif
-GC_INNER void GC_print_finalization_stats(void);
+GC_INNER void GC_print_finalization_stats(struct mgc_arena *mctx);
 
 #ifdef NO_ALL_INTERIOR_POINTERS
 #  define GC_all_interior_pointers 0 /*< false */
@@ -430,11 +434,11 @@ struct callinfo {
  * Fill in the `pc` and argument information for up to `NFRAMES` of
  * my callers.  Ignore my frame and my callers frame.
  */
-GC_INNER void GC_save_callers(struct callinfo info[NFRAMES]);
+GC_INNER void GC_save_callers(struct mgc_arena *mctx, struct callinfo info[NFRAMES]);
 #  endif
 
 /* Print `info` to `stderr`.  We do not hold the allocator lock. */
-GC_INNER void GC_print_callers(struct callinfo info[NFRAMES]);
+GC_INNER void GC_print_callers(struct mgc_arena *mctx, struct callinfo info[NFRAMES]);
 #endif /* NEED_CALLINFO */
 
 EXTERN_C_END
@@ -660,21 +664,21 @@ GC_EXTERN GC_warn_proc GC_current_warn_proc;
  * This routine scans `GC_envfile_content` for the specified environment
  * variable (and returns its value if found).
  */
-GC_INNER char *GC_envfile_getenv(const char *name);
+GC_INNER char *GC_envfile_getenv(struct mgc_arena *mctx, const char *name);
 
 /* Get the process environment entry. */
-#  define GETENV(name) GC_envfile_getenv(name)
+#  define GETENV(name) GC_envfile_getenv(mctx, name)
 #elif defined(NO_GETENV) && !defined(CPPCHECK)
 #  define GETENV(name) NULL
 #elif defined(EMPTY_GETENV_RESULTS)
 /* Workaround for a reputed Wine bug. */
 GC_INLINE char *
-fixed_getenv(const char *name)
+fixed_getenv(struct mgc_arena *mctx, const char *name)
 {
   char *value = getenv(name);
   return value != NULL && *value != '\0' ? value : NULL;
 }
-#  define GETENV(name) fixed_getenv(name)
+#  define GETENV(name) fixed_getenv(mctx, name)
 #else
 #  define GETENV(name) getenv(name)
 #endif
@@ -1797,7 +1801,7 @@ struct _GC_arrays {
    * because `backtrace()` may call `malloc()`.
    */
   struct callinfo _last_stack[NFRAMES];
-#  define SAVE_CALLERS_TO_LAST_STACK() GC_save_callers(GC_arrays._last_stack)
+#  define SAVE_CALLERS_TO_LAST_STACK() GC_save_callers(mctx, GC_arrays._last_stack)
 #else
 #  define SAVE_CALLERS_TO_LAST_STACK() (void)0
 #endif
@@ -1983,8 +1987,8 @@ GC_EXTERN size_t GC_real_page_size;
  */
 /* TODO: Take advantage of `GET_MEM()` returning a zero-filled space. */
 #if defined(ANY_MSWIN) || defined(MSWIN_XBOX1) || defined(OS2)
-GC_INNER void *GC_get_mem(size_t lb);
-#  define GET_MEM(lb) GC_get_mem(lb)
+GC_INNER void *GC_get_mem(struct mgc_arena *mctx, size_t lb);
+#  define GET_MEM(lb) GC_get_mem(mctx, lb)
 #  if defined(CYGWIN) && !defined(USE_WINALLOC)
 #    define NEED_UNIX_GET_MEM
 #  endif
@@ -1995,8 +1999,8 @@ GC_INNER void *GC_get_mem(size_t lb);
 #  endif
 #  define GET_MEM(lb) ((void *)PTR_ALIGN_UP((ptr_t)calloc(1, SIZET_SAT_ADD(lb, HBLKSIZE - 1)), HBLKSIZE))
 #elif !defined(GET_MEM)
-GC_INNER void *GC_unix_get_mem(size_t lb);
-#  define GET_MEM(lb) GC_unix_get_mem(lb)
+GC_INNER void *GC_unix_get_mem(struct mgc_arena *mctx, size_t lb);
+#  define GET_MEM(lb) GC_unix_get_mem(mctx, lb)
 #  define NEED_UNIX_GET_MEM
 #endif
 
@@ -2023,7 +2027,7 @@ GC_EXTERN SYSTEM_INFO GC_sysinfo;
  * Is `p` the start of either the `malloc` heap, or of one of the collector
  * heap sections?
  */
-GC_INNER GC_bool GC_is_heap_base(const void *p);
+GC_INNER GC_bool GC_is_heap_base(struct mgc_arena *mctx, const void *p);
 #endif
 
 
@@ -2082,7 +2086,7 @@ struct blocking_data {
 /* Important internal collector routines. */
 
 /* Return the current stack pointer, approximately. */
-GC_INNER ptr_t GC_approx_sp(void);
+GC_INNER ptr_t GC_approx_sp(struct mgc_arena *mctx);
 
 /*
  * Same as `GC_approx_sp` but a macro.  `sp` should be a local variable
@@ -2097,27 +2101,27 @@ GC_INNER ptr_t GC_approx_sp(void);
 #endif
 
 /* Routines to update `GC_dont_gc` in a consistent way. */
-GC_INNER void GC_disable_inner(void);
-GC_INNER void GC_enable_inner(void);
+GC_INNER void GC_disable_inner(struct mgc_arena *mctx);
+GC_INNER void GC_enable_inner(struct mgc_arena *mctx);
 
 /* Have we allocated enough to amortize a collection? */
-GC_INNER GC_bool GC_should_collect(void);
+GC_INNER GC_bool GC_should_collect(struct mgc_arena *mctx);
 
 /*
  * Get the next block whose address is at least `h`.  Returned block
  * is managed by the collector.  The block must be in use unless
  * `allow_free` is TRUE.  Return `NULL` if there is no such block.
  */
-GC_INNER struct hblk *GC_next_block(const struct hblk *h, GC_bool allow_free);
+GC_INNER struct hblk *GC_next_block(struct mgc_arena *mctx, const struct hblk *h, GC_bool allow_free);
 
 /*
  * Get the last (highest address) block whose address is at most `h`.
  * Returned block is managed by the collector, but may or may not be in use.
  * Return `NULL` if there is no such block.
  */
-GC_INNER struct hblk *GC_prev_block(const struct hblk *h);
+GC_INNER struct hblk *GC_prev_block(struct mgc_arena *mctx, const struct hblk *h);
 
-GC_INNER void GC_mark_init(void);
+GC_INNER void GC_mark_init(struct mgc_arena *mctx);
 
 /*
  * Clear mark bits in all allocated heap blocks (i.e. for all heap objects).
@@ -2125,13 +2129,13 @@ GC_INNER void GC_mark_init(void);
  * reflect this.  (This implicitly starts marking to reestablish the
  * invariant.)
  */
-GC_INNER void GC_clear_marks(void);
+GC_INNER void GC_clear_marks(struct mgc_arena *mctx);
 
 /*
  * Tell the marker that marked objects may point to unmarked ones, and
  * roots may point to unmarked objects.  Reset mark stack.
  */
-GC_INNER void GC_invalidate_mark_state(void);
+GC_INNER void GC_invalidate_mark_state(struct mgc_arena *mctx);
 
 /*
  * Perform a small amount of marking.  We try to touch roughly a page
@@ -2142,20 +2146,20 @@ GC_INNER void GC_invalidate_mark_state(void);
  * `NULL` value indicates that it is OK to miss some register values.
  * In the case of an incremental collection, the world may be running.
  */
-GC_INNER GC_bool GC_mark_some(ptr_t cold_gc_frame);
+GC_INNER GC_bool GC_mark_some(struct mgc_arena *mctx, ptr_t cold_gc_frame);
 
 /*
  * Initiate a garbage collection.  Initiates a full collection if the
  * mark state is invalid; otherwise it is a partial one.
  */
-GC_INNER void GC_initiate_gc(void);
+GC_INNER void GC_initiate_gc(struct mgc_arena *mctx);
 
 /*
  * Is a collection in progress?  Note that this can return `TRUE` in
  * the non-incremental case, if a collection has been abandoned and
  * the mark state is now `MS_INVALID`.
  */
-GC_INNER GC_bool GC_collection_in_progress(void);
+GC_INNER GC_bool GC_collection_in_progress(struct mgc_arena *mctx);
 
 /*
  * Push contents of the symbol residing in the static roots area excluded
@@ -2166,9 +2170,9 @@ GC_INNER GC_bool GC_collection_in_progress(void);
 
 #if !defined(NEED_FIXUP_POINTER) && !defined(NO_ALL_INTERIOR_POINTERS) && (!defined(STACK_NOT_SCANNED) || defined(IA64) || defined(THREADS) || (defined(EMSCRIPTEN) && defined(EMSCRIPTEN_ASYNCIFY)))
 /* Same as `GC_push_all` but consider interior pointers as valid. */
-GC_INNER void GC_push_all_stack(void *b, void *t);
+GC_INNER void GC_push_all_stack(struct mgc_arena *mctx, void *b, void *t);
 #else
-#  define GC_push_all_stack(b, t) GC_push_all_eager(b, t)
+#  define GC_push_all_stack(mctx, b, t) ((void)(mctx), GC_push_all_eager(b, t))
 #endif
 
 #if !defined(NO_VDB_FOR_STATIC_ROOTS) || defined(USE_PROC_FOR_LIBRARIES)
@@ -2177,9 +2181,9 @@ GC_INNER void GC_push_all_stack(void *b, void *t);
  * `GC_push_selected` depending on the third argument) but the caller
  * guarantees the region belongs to the registered static roots.
  */
-GC_INNER void GC_push_conditional_static(void *b, void *t, GC_bool all);
+GC_INNER void GC_push_conditional_static(struct mgc_arena *mctx, void *b, void *t, GC_bool all);
 #else
-#  define GC_push_conditional_static(b, t, all) ((void)(all), GC_push_all(b, t))
+#  define GC_push_conditional_static(mctx, b, t, all) ((void)(mctx), (void)(all), GC_push_all(b, t))
 #endif
 
 
@@ -2199,7 +2203,7 @@ GC_INNER void GC_push_conditional_static(void *b, void *t, GC_bool all);
  * a collector frame that remains valid until all marking is complete;
  * a `NULL` pointer indicates that it is OK to miss some register values.
  */
-GC_INNER void GC_push_roots(GC_bool all, ptr_t cold_gc_frame);
+GC_INNER void GC_push_roots(struct mgc_arena *mctx, GC_bool all, ptr_t cold_gc_frame);
 
 /*
  * Push system or application specific roots onto the mark stack.
@@ -2211,7 +2215,7 @@ GC_INNER void GC_push_roots(GC_bool all, ptr_t cold_gc_frame);
 GC_API_PRIV GC_push_other_roots_proc GC_push_other_roots;
 
 
-GC_INNER void GC_push_reclaim_structures(void);
+GC_INNER void GC_push_reclaim_structures(struct mgc_arena *mctx);
 
 /*
  * A pointer set to `GC_push_typed_structures_proc` lazily so that we can
@@ -2228,7 +2232,7 @@ typedef void (*GC_with_callee_saves_func)(ptr_t arg, void *context);
  * called with or w/o the allocator lock held; could be called from a signal
  * handler as well.
  */
-GC_INNER void GC_with_callee_saves_pushed(GC_with_callee_saves_func fn,
+GC_INNER void GC_with_callee_saves_pushed(struct mgc_arena *mctx, GC_with_callee_saves_func fn,
                                           ptr_t arg);
 
 
@@ -2262,13 +2266,13 @@ GC_INNER void GC_mark_and_push_stack(ptr_t p);
 #define IS_PTRFREE(hhdr) (0 == (hhdr)->hb_descr)
 
 /* Clear all mark bits in the header. */
-GC_INNER void GC_clear_hdr_marks(hdr *hhdr);
+GC_INNER void GC_clear_hdr_marks(struct mgc_arena *mctx, hdr *hhdr);
 
 /* Set all mark bits in the header.  Used for uncollectible blocks. */
-GC_INNER void GC_set_hdr_marks(hdr *hhdr);
+GC_INNER void GC_set_hdr_marks(struct mgc_arena *mctx, hdr *hhdr);
 
 /* Set all mark bits associated with a free list. */
-GC_INNER void GC_set_fl_marks(ptr_t);
+GC_INNER void GC_set_fl_marks(struct mgc_arena *mctx, ptr_t);
 
 
 /*
@@ -2278,7 +2282,7 @@ GC_INNER void GC_set_fl_marks(ptr_t);
  * them correctly.)  `tmp` specifies that the interval may be deleted
  * before re-registering dynamic libraries.
  */
-GC_INNER void GC_add_roots_inner(ptr_t b, ptr_t e, GC_bool tmp);
+GC_INNER void GC_add_roots_inner(struct mgc_arena *mctx, ptr_t b, ptr_t e, GC_bool tmp);
 
 
 /*
@@ -2286,18 +2290,18 @@ GC_INNER void GC_add_roots_inner(ptr_t b, ptr_t e, GC_bool tmp);
  * memory contains no pointers to garbage-collected memory.
  * The range boundaries should be properly aligned and valid.
  */
-GC_INNER void GC_exclude_static_roots_inner(ptr_t start, ptr_t finish);
+GC_INNER void GC_exclude_static_roots_inner(struct mgc_arena *mctx, ptr_t start, ptr_t finish);
 
 #if defined(ANY_MSWIN) || defined(DYNAMIC_LOADING)
 /* Add dynamic library data sections to the root set. */
-GC_INNER void GC_register_dynamic_libraries(void);
+GC_INNER void GC_register_dynamic_libraries(struct mgc_arena *mctx);
 #endif
 
 /*
  * Remove and re-register dynamic libraries if we are configured to do
  * that at each collection.
  */
-GC_INNER void GC_cond_register_dynamic_libraries(void);
+GC_INNER void GC_cond_register_dynamic_libraries(struct mgc_arena *mctx);
 
 /* Machine-dependent startup routines. */
 
@@ -2305,22 +2309,22 @@ GC_INNER void GC_cond_register_dynamic_libraries(void);
  * Get the cold end of the stack of the primordial thread.  This is always
  * called from the main (primordial) thread.
  */
-GC_INNER ptr_t GC_get_main_stack_base(void);
+GC_INNER ptr_t GC_get_main_stack_base(struct mgc_arena *mctx);
 
 
-GC_INNER void GC_register_data_segments(void);
+GC_INNER void GC_register_data_segments(struct mgc_arena *mctx);
 
 #  ifdef TRACE_BUF
-void GC_add_trace_entry(const char *caller_fn_name, ptr_t arg1, ptr_t arg2);
+void GC_add_trace_entry(struct mgc_arena *mctx, const char *caller_fn_name, ptr_t arg1, ptr_t arg2);
 #  endif
 
 #ifdef NO_BLACK_LISTING
-#  define GC_bl_init() (void)0
+#  define GC_bl_init(mctx) (void)0
 /* Do not define `GC_bl_init_no_interiors()`. */
 #  define GC_ADD_TO_BLACK_LIST_NORMAL(p, source) ((void)(p))
 #  define GC_ADD_TO_BLACK_LIST_STACK(p, source) ((void)(p))
-#  define GC_promote_black_lists() (void)0
-#  define GC_unpromote_black_lists() (void)0
+#  define GC_promote_black_lists(mctx) (void)0
+#  define GC_unpromote_black_lists(mctx) (void)0
 #else
 
 /*
@@ -2340,8 +2344,8 @@ void GC_add_trace_entry(const char *caller_fn_name, ptr_t arg1, ptr_t arg2);
 GC_EXTERN long GC_large_alloc_warn_interval;
 
 /* Initialize the black listing mechanism. */
-GC_INNER void GC_bl_init(void);
-GC_INNER void GC_bl_init_no_interiors(void);
+GC_INNER void GC_bl_init(struct mgc_arena *mctx);
+GC_INNER void GC_bl_init_no_interiors(struct mgc_arena *mctx);
 
 #  ifdef PRINT_BLACK_LIST
 /*
@@ -2349,35 +2353,35 @@ GC_INNER void GC_bl_init_no_interiors(void);
  * or static data.  The argument `p` is not a valid pointer reference,
  * but it falls inside the plausible heap bounds.
  */
-GC_INNER void GC_add_to_black_list_normal(ptr_t p, ptr_t source);
-#    define GC_ADD_TO_BLACK_LIST_NORMAL(p, source) if (GC_all_interior_pointers) { GC_add_to_black_list_stack(p, source); } else GC_add_to_black_list_normal(p, source)
-GC_INNER void GC_add_to_black_list_stack(ptr_t p, ptr_t source);
-#    define GC_ADD_TO_BLACK_LIST_STACK(p, source) GC_add_to_black_list_stack(p, source)
+GC_INNER void GC_add_to_black_list_normal(struct mgc_arena *mctx, ptr_t p, ptr_t source);
+#    define GC_ADD_TO_BLACK_LIST_NORMAL(p, source) if (GC_all_interior_pointers) { GC_add_to_black_list_stack(mctx, p, source); } else GC_add_to_black_list_normal(mctx, p, source)
+GC_INNER void GC_add_to_black_list_stack(struct mgc_arena *mctx, ptr_t p, ptr_t source);
+#    define GC_ADD_TO_BLACK_LIST_STACK(p, source) GC_add_to_black_list_stack(mctx, p, source)
 #  else
-GC_INNER void GC_add_to_black_list_normal(ptr_t p);
-#    define GC_ADD_TO_BLACK_LIST_NORMAL(p, source) if (GC_all_interior_pointers) { GC_add_to_black_list_stack(p); } else GC_add_to_black_list_normal(p)
-GC_INNER void GC_add_to_black_list_stack(ptr_t p);
-#    define GC_ADD_TO_BLACK_LIST_STACK(p, source) GC_add_to_black_list_stack(p)
+GC_INNER void GC_add_to_black_list_normal(struct mgc_arena *mctx, ptr_t p);
+#    define GC_ADD_TO_BLACK_LIST_NORMAL(p, source) if (GC_all_interior_pointers) { GC_add_to_black_list_stack(mctx, p); } else GC_add_to_black_list_normal(mctx, p)
+GC_INNER void GC_add_to_black_list_stack(struct mgc_arena *mctx, ptr_t p);
+#    define GC_ADD_TO_BLACK_LIST_STACK(p, source) GC_add_to_black_list_stack(mctx, p)
 #  endif /* PRINT_BLACK_LIST */
 
 /*
  * Declare an end to a black listing phase.  (I.e. signal the completion of
  * a collection.)  Turn the incomplete black lists into new black lists, etc.
  */
-GC_INNER void GC_promote_black_lists(void);
+GC_INNER void GC_promote_black_lists(struct mgc_arena *mctx);
 
 /*
  * Approximately undo the effect of `GC_promote_black_lists()`.
  * This actually loses some information, but only in a reasonably safe way.
  */
-GC_INNER void GC_unpromote_black_lists(void);
+GC_INNER void GC_unpromote_black_lists(struct mgc_arena *mctx);
 #endif
 
 /*
  * The collector internal memory allocation for small objects.
  * Deallocation is not possible.  May return `NULL`.
  */
-GC_INNER ptr_t GC_scratch_alloc(size_t bytes);
+GC_INNER ptr_t GC_scratch_alloc(struct mgc_arena *mctx, size_t bytes);
 
 #  define GC_scratch_recycle_no_gww GC_scratch_recycle_inner
 /* Reuse the memory region by the heap. */
@@ -2388,14 +2392,14 @@ GC_INNER void GC_scratch_recycle_inner(void *ptr, size_t sz);
  * Add a heap block map for objects of a size in granules to `GC_obj_map`.
  * A size of zero is used for large objects.  Returns `FALSE` on failure.
  */
-GC_INNER GC_bool GC_add_map_entry(size_t lg);
+GC_INNER GC_bool GC_add_map_entry(struct mgc_arena *mctx, size_t lg);
 #endif
 
 /*
  * Same as `GC_register_displacement` but assuming the allocator lock
  * is already held.
  */
-GC_INNER void GC_register_displacement_inner(size_t offset);
+GC_INNER void GC_register_displacement_inner(struct mgc_arena *mctx, size_t offset);
 
 /*
  * Allocate a new heap block for small objects of size `lg` (in granules)
@@ -2403,7 +2407,7 @@ GC_INNER void GC_register_displacement_inner(size_t offset);
  * of that size.  Set all mark bits if objects are uncollectible.
  * Will fail to do anything if out of memory.
  */
-GC_INNER void GC_new_hblk(size_t lg, int kind);
+GC_INNER void GC_new_hblk(struct mgc_arena *mctx, size_t lg, int kind);
 
 /*
  * Build a free list for objects of size `lg` (in granules) inside heap
@@ -2414,7 +2418,7 @@ GC_INNER void GC_new_hblk(size_t lg, int kind);
  * concurrent collection which might reclaim objects that we have not
  * yet allocated.
  */
-GC_INNER ptr_t GC_build_fl(struct hblk *h, ptr_t list, size_t lg,
+GC_INNER ptr_t GC_build_fl(struct mgc_arena *mctx, struct hblk *h, ptr_t list, size_t lg,
                            GC_bool clear);
 
 /*
@@ -2427,14 +2431,14 @@ GC_INNER ptr_t GC_build_fl(struct hblk *h, ptr_t list, size_t lg,
  * Note: we set `GC_obj_map` field in the header correctly; the caller
  * is responsible for building an object's free list in the block.
  */
-GC_INNER struct hblk *GC_allochblk(size_t lb_adjusted, int kind,
+GC_INNER struct hblk *GC_allochblk(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
                                    unsigned flags, size_t align_m1);
 
 /*
  * Deallocate (free) a heap block and mark it as invalid.  Coalesce it
  * with its neighbors if possible.  All mark words are assumed to be cleared.
  */
-GC_INNER void GC_freehblk(struct hblk *p);
+GC_INNER void GC_freehblk(struct mgc_arena *mctx, struct hblk *p);
 
 /*  Miscellaneous GC routines. */
 
@@ -2444,7 +2448,7 @@ GC_INNER void GC_freehblk(struct hblk *p);
  * in units of `HBLKSIZE`.  (An argument of zero is treated as 1.)
  * Returns `FALSE` on failure.
  */
-GC_INNER GC_bool GC_expand_hp_inner(word n);
+GC_INNER GC_bool GC_expand_hp_inner(struct mgc_arena *mctx, word n);
 
 /*
  * Restore unmarked objects to free lists, or (if `abort_if_found` is `TRUE`)
@@ -2452,14 +2456,14 @@ GC_INNER GC_bool GC_expand_hp_inner(word n);
  * after first clearing small-object free lists if we are not just looking
  * for leaks.)  Sweeping of small object pages is largely deferred.
  */
-GC_INNER void GC_start_reclaim(GC_bool abort_if_found);
+GC_INNER void GC_start_reclaim(struct mgc_arena *mctx, GC_bool abort_if_found);
 
 /*
  * Sweep blocks of the indicated object size (in granules) and kind
  * until either the appropriate nonempty free list is found, or there
  * are no more blocks to sweep.
  */
-GC_INNER void GC_continue_reclaim(size_t lg, int kind);
+GC_INNER void GC_continue_reclaim(struct mgc_arena *mctx, size_t lg, int kind);
 
 /*
  * Reclaim all small blocks waiting to be reclaimed.  Abort and return
@@ -2468,7 +2472,7 @@ GC_INNER void GC_continue_reclaim(size_t lg, int kind);
  * If `ignore_old`, then reclaim only blocks that have been reclaimed
  * recently, and discard the rest.  `stop_func` may be 0.
  */
-GC_INNER GC_bool GC_reclaim_all(GC_stop_func stop_func, GC_bool ignore_old);
+GC_INNER GC_bool GC_reclaim_all(struct mgc_arena *mctx, GC_stop_func stop_func, GC_bool ignore_old);
 
 /*
  * Generic procedure to rebuild a free list in `hbp` with header `hhdr`,
@@ -2476,14 +2480,14 @@ GC_INNER GC_bool GC_reclaim_all(GC_stop_func stop_func, GC_bool ignore_old);
  * Add the number of reclaimed bytes to `*pcount`.  Note: it could be called
  * directly from `GC_malloc_many`.
  */
-GC_INNER ptr_t GC_reclaim_generic(struct hblk *hbp, hdr *hhdr, size_t sz,
+GC_INNER ptr_t GC_reclaim_generic(struct mgc_arena *mctx, struct hblk *hbp, hdr *hhdr, size_t sz,
                                   GC_bool init, ptr_t list, word *pcount);
 
 /*
  * Is given heap block completely unmarked (i.e. contains no marked objects)?
  * This does not require the block to be in physical memory.
  */
-GC_INNER GC_bool GC_block_empty(const hdr *hhdr);
+GC_INNER GC_bool GC_block_empty(struct mgc_arena *mctx, const hdr *hhdr);
 
 /* Always returns 0 (`FALSE`). */
 GC_INNER int GC_CALLBACK GC_never_stop_func(void);
@@ -2494,21 +2498,21 @@ GC_INNER int GC_CALLBACK GC_never_stop_func(void);
  * abort if `stop_func` returns `TRUE`.  Return `TRUE` if we successfully
  * completed the collection (otherwise the collection is aborted).
  */
-GC_INNER GC_bool GC_try_to_collect_inner(GC_stop_func stop_func);
+GC_INNER GC_bool GC_try_to_collect_inner(struct mgc_arena *mctx, GC_stop_func stop_func);
 
-#define GC_gcollect_inner() (void)GC_try_to_collect_inner(GC_never_stop_func)
+#define GC_gcollect_inner() (void)GC_try_to_collect_inner(mctx, GC_never_stop_func)
 
 
 /*
  * Do `n_blocks` units of a garbage collection work, if appropriate.
  * A unit is an amount appropriate for `HBLKSIZE` bytes of allocation.
  */
-GC_INNER void GC_collect_a_little_inner(size_t n_blocks);
+GC_INNER void GC_collect_a_little_inner(struct mgc_arena *mctx, size_t n_blocks);
 
-GC_INNER void *GC_malloc_kind_aligned_global(size_t lb, int kind,
+GC_INNER void *GC_malloc_kind_aligned_global(struct mgc_arena *mctx, size_t lb, int kind,
                                              size_t align_m1);
 
-GC_INNER void *GC_generic_malloc_aligned(size_t lb, int kind, unsigned flags,
+GC_INNER void *GC_generic_malloc_aligned(struct mgc_arena *mctx, size_t lb, int kind, unsigned flags,
                                          size_t align_m1);
 
 /*
@@ -2519,7 +2523,7 @@ GC_INNER void *GC_generic_malloc_aligned(size_t lb, int kind, unsigned flags,
  * guarantees there will always be a pointer to the beginning (i.e.
  * within the first `hblk`) of the object while it is live.
  */
-GC_INNER void *GC_generic_malloc_inner(size_t lb, int kind, unsigned flags);
+GC_INNER void *GC_generic_malloc_inner(struct mgc_arena *mctx, size_t lb, int kind, unsigned flags);
 
 /*
  * Collect or expand heap in an attempt make the indicated number of
@@ -2528,7 +2532,7 @@ GC_INNER void *GC_generic_malloc_inner(size_t lb, int kind, unsigned flags);
  * call in a loop) or until it fails by returning `FALSE`.  The `flags`
  * argument should be `IGNORE_OFF_PAGE` or 0.
  */
-GC_INNER GC_bool GC_collect_or_expand(word needed_blocks, unsigned flags,
+GC_INNER GC_bool GC_collect_or_expand(struct mgc_arena *mctx, word needed_blocks, unsigned flags,
                                       GC_bool retry);
 
 /*
@@ -2536,7 +2540,7 @@ GC_INNER GC_bool GC_collect_or_expand(word needed_blocks, unsigned flags,
  * first object on the free list).  The object must be removed from the free
  * list by the caller.  The size is in granules.
  */
-GC_INNER ptr_t GC_allocobj(size_t lg, int kind);
+GC_INNER ptr_t GC_allocobj(struct mgc_arena *mctx, size_t lg, int kind);
 
 #ifdef GC_ADD_CALLER
 /*
@@ -2569,40 +2573,40 @@ extern size_t GC_dbg_collect_at_malloc_min_lb;
 /* Allocation routines that bypass the thread-local cache. */
 
 
-GC_INNER void GC_init_headers(void);
+GC_INNER void GC_init_headers(struct mgc_arena *mctx);
 
 /*
  * Install a header for block `h`.  Return `NULL` on failure, or the
  * uninitialized header otherwise.
  */
-GC_INNER hdr *GC_install_header(const struct hblk *h);
+GC_INNER hdr *GC_install_header(struct mgc_arena *mctx, const struct hblk *h);
 
 /*
  * Set up forwarding counts for block `h` of size `sz`.  Return `FALSE`
  * on failure.
  */
-GC_INNER GC_bool GC_install_counts(struct hblk *h, size_t sz);
+GC_INNER GC_bool GC_install_counts(struct mgc_arena *mctx, struct hblk *h, size_t sz);
 
 /* Remove the header for block `h`. */
-GC_INNER void GC_remove_header(const struct hblk *h);
+GC_INNER void GC_remove_header(struct mgc_arena *mctx, const struct hblk *h);
 
 /* Remove forwarding counts for `h`. */
-GC_INNER void GC_remove_counts(const struct hblk *h, size_t sz);
+GC_INNER void GC_remove_counts(struct mgc_arena *mctx, const struct hblk *h, size_t sz);
 
 /* A non-macro variant of the header location routine. */
-GC_INNER hdr *GC_find_header(const void *h);
+GC_INNER hdr *GC_find_header(struct mgc_arena *mctx, const void *h);
 
 /*
  * Get `HBLKSIZE`-aligned heap memory chunk from the OS and add the
  * chunk to `GC_our_memory`.  Return `NULL` if out of memory.
  */
-GC_INNER ptr_t GC_os_get_mem(size_t bytes);
+GC_INNER ptr_t GC_os_get_mem(struct mgc_arena *mctx, size_t bytes);
 
 /*
  * Print smashed and leaked objects, if any.  Clear the lists of such
  * objects.  Called without the allocator lock held.
  */
-GC_INNER void GC_print_all_errors(void);
+GC_INNER void GC_print_all_errors(struct mgc_arena *mctx);
 
 /*
  * Check that all objects in the heap with debugging info are intact.
@@ -2626,7 +2630,7 @@ GC_INNER void GC_default_print_heap_obj_proc(ptr_t p);
  * Print an address map of the process.  The caller should hold the
  * allocator lock.
  */
-void GC_print_address_map(void);
+void GC_print_address_map(struct mgc_arena *mctx);
 #endif
 
 #ifdef NO_FIND_LEAK
@@ -2675,7 +2679,7 @@ GC_EXTERN int GC_print_stats;
  * Optionally clears (does zero-filling) whole or part of the object before
  * the deallocation.  Assumes the allocator lock is held.
  */
-GC_INNER void GC_free_internal(void *base, const hdr *hhdr, size_t clear_ofs,
+GC_INNER void GC_free_internal(struct mgc_arena *mctx, void *base, const hdr *hhdr, size_t clear_ofs,
                                size_t clear_lb);
 
 #ifdef VALGRIND_TRACKING
@@ -2688,11 +2692,11 @@ GC_INNER void GC_free_internal(void *base, const hdr *hhdr, size_t clear_ofs,
  * Macros used for collector internal allocation.  These assume the
  * allocator lock is held.
  */
-#  define GC_INTERNAL_MALLOC(lb, k) GC_generic_malloc_inner(lb, k, 0)
-#  define GC_INTERNAL_MALLOC_IGNORE_OFF_PAGE(lb, k) GC_generic_malloc_inner(lb, k, IGNORE_OFF_PAGE)
+#  define GC_INTERNAL_MALLOC(lb, k) GC_generic_malloc_inner(mctx, lb, k, 0)
+#  define GC_INTERNAL_MALLOC_IGNORE_OFF_PAGE(lb, k) GC_generic_malloc_inner(mctx, lb, k, IGNORE_OFF_PAGE)
 
 /* Note: the argument should have no side effects. */
-#  define GC_INTERNAL_FREE(p) GC_free_internal(p, HDR(p), 0, 0)
+#  define GC_INTERNAL_FREE(p) GC_free_internal(mctx, p, HDR(p), 0, 0)
 
 /* Memory unmapping routines. */
 #ifdef USE_MUNMAP
@@ -2701,17 +2705,17 @@ GC_INNER void GC_free_internal(void *base, const hdr *hhdr, size_t clear_ofs,
  * Unmap blocks that have not been recently touched.  This is the only
  * way blocks are ever unmapped.
  */
-GC_INNER void GC_unmap_old(unsigned threshold);
+GC_INNER void GC_unmap_old(struct mgc_arena *mctx, unsigned threshold);
 
 /*
  * Merge all unmapped blocks that are adjacent to other free blocks.
  * This may involve remapping, since all blocks are either fully mapped
  * or fully unmapped.  Returns `TRUE` if at least one block was merged.
  */
-GC_INNER GC_bool GC_merge_unmapped(void);
+GC_INNER GC_bool GC_merge_unmapped(struct mgc_arena *mctx);
 
-GC_INNER void GC_unmap(ptr_t start, size_t bytes);
-GC_INNER void GC_remap(ptr_t start, size_t bytes);
+GC_INNER void GC_unmap(struct mgc_arena *mctx, ptr_t start, size_t bytes);
+GC_INNER void GC_remap(struct mgc_arena *mctx, ptr_t start, size_t bytes);
 
 /*
  * Two adjacent blocks have already been unmapped and are about to be merged.
@@ -2719,7 +2723,7 @@ GC_INNER void GC_remap(ptr_t start, size_t bytes);
  * section in the middle that was not previously unmapped due to alignment
  * constraints.
  */
-GC_INNER void GC_unmap_gap(ptr_t start1, size_t bytes1, ptr_t start2,
+GC_INNER void GC_unmap_gap(struct mgc_arena *mctx, ptr_t start1, size_t bytes1, ptr_t start2,
                            size_t bytes2);
 #endif
 
@@ -2739,9 +2743,9 @@ GC_INNER void GC_unmap_gap(ptr_t start1, size_t bytes1, ptr_t start2,
  * Exported and marked as `noinline` for the purpose of some clients that
  * need to patch the symbol when using write barrier validation.
  */
-GC_API_PATCHABLE void GC_dirty_inner(const void *p);
+GC_API_PATCHABLE void GC_dirty_inner(struct mgc_arena *mctx, const void *p);
 
-#  define GC_dirty(p) (GC_manual_vdb ? GC_dirty_inner(p) : (void)0)
+#  define GC_dirty(p) (GC_manual_vdb ? GC_dirty_inner(mctx, p) : (void)0)
 #  define REACHABLE_AFTER_DIRTY(p) GC_reachable_here(p)
 #endif /* !NO_MANUAL_VDB */
 
@@ -2762,7 +2766,7 @@ void GC_print_static_roots(void);
 #  define GC_MARKED_FOR_FINALIZATION(dest)
 
 /* Make arguments appear live to compiler. */
-void GC_noop6(word, word, word, word, word, word);
+void GC_noop6(struct mgc_arena *mctx, word, word, word, word, word, word);
 
 #ifndef GC_ATTR_FORMAT_PRINTF
 #  if GC_GNUC_PREREQ(3, 0)
@@ -2833,7 +2837,7 @@ GC_INNER void GC_verbose_log_printf(const char *format, ...)
 #endif
 
 /* Write `s` to `stderr`, but do not buffer, do not add newlines, do not... */
-GC_INNER void GC_err_puts(const char *s);
+GC_INNER void GC_err_puts(struct mgc_arena *mctx, const char *s);
 
 /*
  * A handy macro for logging size values (of `word` type) in KiB, rounding
@@ -2861,7 +2865,7 @@ GC_EXTERN GC_bool GC_no_win32_dlls;
 /* Is this a Windows NT derivative (i.e. NT, Win2K, XP or later)? */
 GC_EXTERN GC_bool GC_wnt;
 
-GC_INNER void GC_init_win32(void);
+GC_INNER void GC_init_win32(struct mgc_arena *mctx);
 #  endif
 #endif
 
@@ -2869,14 +2873,14 @@ GC_INNER void GC_init_win32(void);
 
 #if ((defined(SOFT_VDB) || defined(UFFDWP_VDB)) && !defined(NO_LINUX_VER_RUNTIME_CHECK)) || (defined(GLIBC_2_19_TSX_BUG) && defined(GC_PTHREADS_PARAMARK))
 /* Parse string like `<major>[.<minor>[<tail>]]` and return `major` value. */
-GC_INNER int GC_parse_version(int *pminor, const char *pverstr);
+GC_INNER int GC_parse_version(struct mgc_arena *mctx, int *pminor, const char *pverstr);
 #endif
 
 
 
 #ifndef GC_NO_DEINIT
-GC_INNER void GC_reset_freelist(void);
-GC_INNER void GC_reset_obj_kinds(void);
+GC_INNER void GC_reset_freelist(struct mgc_arena *mctx);
+GC_INNER void GC_reset_obj_kinds(struct mgc_arena *mctx);
 #endif
 
 
@@ -2898,10 +2902,10 @@ GC_INNER void GC_reset_obj_kinds(void);
 #  define CHECK_MEMORY_WRITE(p) do { volatile char *pp = (volatile char *)(p); char v = *pp; *pp = v; } while (0)
 #endif
 
-GC_INNER void GC_setpagesize(void);
+GC_INNER void GC_setpagesize(struct mgc_arena *mctx);
 
 #ifndef NO_ALL_INTERIOR_POINTERS
-GC_INNER void GC_initialize_offsets(void);
+GC_INNER void GC_initialize_offsets(struct mgc_arena *mctx);
 #endif
 
 #if defined(REDIR_MALLOC_AND_LINUX_THREADS) && !defined(REDIRECT_MALLOC_IN_HEADER) && (defined(IGNORE_FREE) || defined(REDIRECT_MALLOC_DEBUG) || !defined(REDIRECT_MALLOC_UNCOLLECTABLE))
@@ -2915,11 +2919,11 @@ GC_INNER void GC_init_lib_bounds(void);
  * Find the text (code) mapping for the library whose name, after
  * stripping the directory part, starts with `nm`.
  */
-GC_INNER GC_bool GC_text_mapping(const char *nm, ptr_t *startp, ptr_t *endp);
+GC_INNER GC_bool GC_text_mapping(struct mgc_arena *mctx, const char *nm, ptr_t *startp, ptr_t *endp);
 #endif
 
 #if defined(USE_WINALLOC) && !defined(REDIRECT_MALLOC)
-GC_INNER void GC_add_current_malloc_heap(void);
+GC_INNER void GC_add_current_malloc_heap(struct mgc_arena *mctx);
 #endif
 
 
@@ -2929,7 +2933,7 @@ GC_INNER void GC_add_current_malloc_heap(void);
  * If so, then return a pointer to it, else `NULL`.  The type is a lie,
  * since the real type does not make sense here, and we only test for `NULL`.
  */
-GC_INNER void *GC_roots_present(ptr_t);
+GC_INNER void *GC_roots_present(struct mgc_arena *mctx, ptr_t);
 #endif
 
 
@@ -2941,7 +2945,7 @@ GC_INNER void *GC_roots_present(ptr_t);
  * and guarantees `*phhdr` is non-`NULL` on return.
  */
 GC_INLINE struct hblk *
-GC_find_starting_hblk(struct hblk *h, hdr **phhdr)
+GC_find_starting_hblk(struct mgc_arena *mctx, struct hblk *h, hdr **phhdr)
 {
   hdr *hhdr = *phhdr;
 
@@ -2966,10 +2970,10 @@ GC_find_starting_hblk(struct hblk *h, hdr **phhdr)
  * number truncation.)
  */
 #  ifndef GC_DISABLE_SNPRINTF
-#    define GC_snprintf_s_ld_s(buf, buf_sz, prefix, lv, suffix) (void)(snprintf(buf, buf_sz, "%s%ld%s", prefix, lv, suffix), (buf)[(buf_sz) - (size_t)1] = '\0')
+#    define GC_snprintf_s_ld_s(mctx, buf, buf_sz, prefix, lv, suffix) (void)(mctx), (void)(snprintf(buf, buf_sz, "%s%ld%s", prefix, lv, suffix), (buf)[(buf_sz) - (size_t)1] = '\0')
 #  else
 #    define NEED_SNPRINTF_SLDS
-GC_INNER void GC_snprintf_s_ld_s(char *buf, size_t buf_sz, const char *prefix,
+GC_INNER void GC_snprintf_s_ld_s(struct mgc_arena *mctx, char *buf, size_t buf_sz, const char *prefix,
                                  long lv, const char *suffix);
 #  endif
 #endif
@@ -2977,15 +2981,15 @@ GC_INNER void GC_snprintf_s_ld_s(char *buf, size_t buf_sz, const char *prefix,
 
 #ifdef DYNAMIC_LOADING
 /* Do we need to separately register the main static data segment? */
-GC_INNER GC_bool GC_register_main_static_data(void);
+GC_INNER GC_bool GC_register_main_static_data(struct mgc_arena *mctx);
 
 #  ifdef DARWIN
-GC_INNER void GC_init_dyld(void);
+GC_INNER void GC_init_dyld(struct mgc_arena *mctx);
 #  endif
 #endif /* DYNAMIC_LOADING */
 
 #ifdef SEARCH_FOR_DATA_START
-GC_INNER void GC_init_linux_data_start(void);
+GC_INNER void GC_init_linux_data_start(struct mgc_arena *mctx);
 #endif
 
 #ifdef NEED_PROC_MAPS
@@ -2996,7 +3000,7 @@ GC_INNER void GC_init_linux_data_start(void);
  * `p_mapping_name` may be `NULL`. `*p_prot` and `*p_mapping_name` are
  * assigned pointers into the original buffer.
  */
-GC_INNER const char *GC_parse_map_entry(const char *maps_ptr, ptr_t *p_start,
+GC_INNER const char *GC_parse_map_entry(struct mgc_arena *mctx, const char *maps_ptr, ptr_t *p_start,
                                         ptr_t *p_end, const char **p_prot,
                                         unsigned *p_maj_dev,
                                         const char **p_mapping_name);
@@ -3008,7 +3012,7 @@ GC_INNER const char *GC_parse_map_entry(const char *maps_ptr, ptr_t *p_start,
  * which includes the address passed as data.  Return `FALSE` if there
  * is no such mapping.
  */
-GC_INNER GC_bool GC_enclosing_writable_mapping(ptr_t addr, ptr_t *startp,
+GC_INNER GC_bool GC_enclosing_writable_mapping(struct mgc_arena *mctx, ptr_t addr, ptr_t *startp,
                                                ptr_t *endp);
 #  endif
 
@@ -3016,15 +3020,15 @@ GC_INNER GC_bool GC_enclosing_writable_mapping(ptr_t addr, ptr_t *startp,
  * Copy the contents of `/proc/self/maps` file to a buffer in our
  * address space.  Return the address of the buffer.
  */
-GC_INNER const char *GC_get_maps(void);
+GC_INNER const char *GC_get_maps(struct mgc_arena *mctx);
 #endif /* NEED_PROC_MAPS */
 
 #ifdef GC_ASSERTIONS
 /* Should return the same value as `GC_large_free_bytes`. */
-GC_INNER word GC_compute_large_free_bytes(void);
+GC_INNER word GC_compute_large_free_bytes(struct mgc_arena *mctx);
 
 /* Should return the same value as `GC_root_size`. */
-GC_INNER word GC_compute_root_size(void);
+GC_INNER word GC_compute_root_size(struct mgc_arena *mctx);
 #endif
 
 /* Check a compile time assertion at compile time. */
@@ -3050,7 +3054,7 @@ GC_INNER word GC_compute_root_size(void);
 #  define NONNULL_PROC_NOT_ZERO(proc) ((proc) != 0)
 #endif
 
-#define COND_DUMP_CHECKS do { GC_ASSERT(I_HOLD_LOCK()); GC_ASSERT(GC_compute_large_free_bytes() == GC_large_free_bytes); GC_ASSERT(GC_compute_root_size() == GC_root_size); } while (0)
+#define COND_DUMP_CHECKS do { GC_ASSERT(I_HOLD_LOCK()); GC_ASSERT(GC_compute_large_free_bytes(mctx) == GC_large_free_bytes); GC_ASSERT(GC_compute_root_size(mctx) == GC_root_size); } while (0)
 
 #  define COND_DUMP COND_DUMP_CHECKS
 
@@ -3108,16 +3112,16 @@ EXTERN_C_BEGIN
 #endif /* !UNIX_LIKE || GC_NO_SIGSETJMP */
 
 #ifdef DATASTART_USES_XGETDATASTART
-GC_INNER ptr_t GC_SysVGetDataStart(size_t, ptr_t);
+GC_INNER ptr_t GC_SysVGetDataStart(struct mgc_arena *mctx, size_t, ptr_t);
 #endif /* DATASTART_USES_XGETDATASTART */
 
 #if defined(USE_PROC_FOR_LIBRARIES) && defined(THREADS) || defined(NEED_FIND_LIMIT) || defined(SEARCH_FOR_DATA_START)
-void *GC_find_limit(void *p, int up);
+void *GC_find_limit(struct mgc_arena *mctx, void *p, int up);
 #endif
 
 #if defined(NEED_FIND_LIMIT) || (defined(UNIX_LIKE) && !defined(NO_DEBUGGING)) || (defined(USE_PROC_FOR_LIBRARIES) && defined(THREADS)) || (defined(WRAP_MARK_SOME) && defined(NO_SEH_AVAILABLE))
 typedef void (*GC_fault_handler_t)(int);
-GC_INNER void GC_set_and_save_fault_handler(GC_fault_handler_t);
+GC_INNER void GC_set_and_save_fault_handler(struct mgc_arena *mctx, GC_fault_handler_t);
 #endif
 
 #if defined(NEED_FIND_LIMIT) || (defined(USE_PROC_FOR_LIBRARIES) && defined(THREADS)) || (defined(WRAP_MARK_SOME) && defined(NO_SEH_AVAILABLE))
@@ -3127,10 +3131,10 @@ GC_EXTERN JMP_BUF GC_jmp_buf;
  * Set up a handler for address faults which will `longjmp`
  * to `GC_jmp_buf`.
  */
-GC_INNER void GC_setup_temporary_fault_handler(void);
+GC_INNER void GC_setup_temporary_fault_handler(struct mgc_arena *mctx);
 
 /* Undo the effect of `GC_setup_temporary_fault_handler`. */
-GC_INNER void GC_reset_fault_handler(void);
+GC_INNER void GC_reset_fault_handler(struct mgc_arena *mctx);
 #endif /* NEED_FIND_LIMIT || USE_PROC_FOR_LIBRARIES || WRAP_MARK_SOME */
 
 /* Some convenience macros for cancellation support. */

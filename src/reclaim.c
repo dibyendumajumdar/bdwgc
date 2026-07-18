@@ -29,7 +29,7 @@
 #  include "private/dbg_mlc.h"
 
 GC_INNER void
-GC_add_smashed(ptr_t smashed)
+GC_add_smashed(struct mgc_arena *mctx, ptr_t smashed)
 {
   GC_ASSERT(I_HOLD_LOCK());
   GC_ASSERT(GC_is_marked(GC_base(smashed)));
@@ -45,7 +45,7 @@ GC_add_smashed(ptr_t smashed)
 }
 
 GC_INNER void
-GC_print_smashed_obj(const char *msg, void *p, ptr_t clobbered)
+GC_print_smashed_obj(struct mgc_arena *mctx, const char *msg, void *p, ptr_t clobbered)
 {
   oh *ohdr = (oh *)GC_base(p);
 
@@ -66,7 +66,7 @@ GC_print_smashed_obj(const char *msg, void *p, ptr_t clobbered)
 }
 
 GC_INNER void
-GC_print_all_smashed_proc(void)
+GC_print_all_smashed_proc(struct mgc_arena *mctx)
 {
   unsigned i;
 
@@ -78,14 +78,14 @@ GC_print_all_smashed_proc(void)
   for (i = 0; i < GC_n_smashed; ++i) {
     ptr_t base = (ptr_t)GC_base(GC_smashed[i]);
 
-    GC_print_smashed_obj("", base + sizeof(oh), GC_smashed[i]);
+    GC_print_smashed_obj(mctx, "", base + sizeof(oh), GC_smashed[i]);
     GC_smashed[i] = NULL;
   }
   GC_n_smashed = 0;
 }
 
 GC_INNER int
-GC_has_other_debug_info(ptr_t base)
+GC_has_other_debug_info(struct mgc_arena *mctx, ptr_t base)
 {
   ptr_t body = (ptr_t)((oh *)base + 1);
   size_t sz = GC_size(base);
@@ -106,7 +106,7 @@ GC_has_other_debug_info(ptr_t base)
 }
 
 GC_INNER void
-GC_push_reclaim_structures(void)
+GC_push_reclaim_structures(struct mgc_arena *mctx)
 {
 #ifndef NO_FIND_LEAK
   if (UNLIKELY(GC_n_leaked > 0))
@@ -119,6 +119,7 @@ GC_push_reclaim_structures(void)
 GC_INNER void
 GC_default_print_heap_obj_proc(ptr_t p)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   ptr_t base = (ptr_t)GC_base(p);
   int kind = HDR(base)->hb_obj_kind;
 
@@ -132,7 +133,7 @@ GC_default_print_heap_obj_proc(ptr_t p)
 GC_INNER void (*GC_print_heap_obj)(ptr_t p) = GC_default_print_heap_obj_proc;
 
 GC_INNER void
-GC_print_all_errors(void)
+GC_print_all_errors(struct mgc_arena *mctx)
 {
   static GC_bool printing_errors = FALSE;
   GC_bool have_errors;
@@ -197,13 +198,13 @@ GC_print_all_errors(void)
 /* The reclaim phase. */
 
 GC_INNER GC_bool
-GC_block_empty(const hdr *hhdr)
+GC_block_empty(struct mgc_arena *mctx, const hdr *hhdr)
 {
   return 0 == hhdr->hb_n_marks;
 }
 
 STATIC GC_bool
-GC_block_nearly_full(const hdr *hhdr, size_t sz)
+GC_block_nearly_full(struct mgc_arena *mctx, const hdr *hhdr, size_t sz)
 {
   return hhdr->hb_n_marks > HBLK_OBJS(sz) * 7 / 8;
 }
@@ -214,7 +215,7 @@ GC_block_nearly_full(const hdr *hhdr, size_t sz)
  */
 
 GC_INLINE ptr_t
-GC_clear_block(ptr_t q, size_t sz, word *pcount)
+GC_clear_block(struct mgc_arena *mctx, ptr_t q, size_t sz, word *pcount)
 {
   ptr_t *p = (ptr_t *)q;
   ptr_t plim = q + sz;
@@ -244,13 +245,13 @@ GC_clear_block(ptr_t q, size_t sz, word *pcount)
  * object free list.  Returns the new list.  Clears unmarked objects.
  */
 STATIC ptr_t
-GC_reclaim_clear(struct hblk *hbp, const hdr *hhdr, size_t sz, ptr_t list,
+GC_reclaim_clear(struct mgc_arena *mctx, struct hblk *hbp, const hdr *hhdr, size_t sz, ptr_t list,
                  word *pcount)
 {
   size_t bit_no;
   ptr_t p, plim;
 
-  GC_ASSERT(hhdr == GC_find_header(hbp));
+  GC_ASSERT(hhdr == GC_find_header(mctx, hbp));
   GC_ASSERT(sz == hhdr->hb_sz);
   GC_ASSERT((sz & (sizeof(ptr_t) - 1)) == 0);
 
@@ -265,7 +266,7 @@ GC_reclaim_clear(struct hblk *hbp, const hdr *hhdr, size_t sz, ptr_t list,
       obj_link(p) = list;
       list = p;
       FREE_PROFILER_HOOK(p);
-      p = GC_clear_block(p, sz, pcount);
+      p = GC_clear_block(mctx, p, sz, pcount);
     }
   }
   return list;
@@ -273,7 +274,7 @@ GC_reclaim_clear(struct hblk *hbp, const hdr *hhdr, size_t sz, ptr_t list,
 
 /* The same thing as `GC_reclaim_clear`, but do not clear objects. */
 STATIC ptr_t
-GC_reclaim_uninit(struct hblk *hbp, const hdr *hhdr, size_t sz, ptr_t list,
+GC_reclaim_uninit(struct mgc_arena *mctx, struct hblk *hbp, const hdr *hhdr, size_t sz, ptr_t list,
                   word *pcount)
 {
   size_t bit_no;
@@ -302,14 +303,14 @@ GC_reclaim_uninit(struct hblk *hbp, const hdr *hhdr, size_t sz, ptr_t list,
 #ifndef NO_FIND_LEAK
 
 STATIC GC_bool
-GC_check_leaked(ptr_t base)
+GC_check_leaked(struct mgc_arena *mctx, ptr_t base)
 {
   size_t i;
   size_t lpw;
   ptr_t *p;
 
   if (
-      GC_has_other_debug_info(base) >= 0)
+      GC_has_other_debug_info(mctx, base) >= 0)
     return TRUE; /*< object has leaked */
 
   /* Validate freed object's contents. */
@@ -320,7 +321,7 @@ GC_check_leaked(ptr_t base)
       /* Do not reclaim it in this cycle. */
       GC_set_mark_bit(base);
       /* Alter-after-free has been detected. */
-      GC_add_smashed((ptr_t)(&p[i]));
+      GC_add_smashed(mctx, (ptr_t)(&p[i]));
       /* Do not report any other smashed locations in the object. */
       break;
     }
@@ -329,10 +330,10 @@ GC_check_leaked(ptr_t base)
 }
 
 GC_INLINE void
-GC_add_leaked(ptr_t leaked)
+GC_add_leaked(struct mgc_arena *mctx, ptr_t leaked)
 {
   GC_ASSERT(I_HOLD_LOCK());
-  if (GC_findleak_delay_free && !GC_check_leaked(leaked))
+  if (GC_findleak_delay_free && !GC_check_leaked(mctx, leaked))
     return;
 
   GC_SET_HAVE_ERRORS();
@@ -345,7 +346,7 @@ GC_add_leaked(ptr_t leaked)
 
 /* Do not really reclaim objects, just check for unmarked ones. */
 STATIC void
-GC_reclaim_check(struct hblk *hbp, const hdr *hhdr, size_t sz)
+GC_reclaim_check(struct mgc_arena *mctx, struct hblk *hbp, const hdr *hhdr, size_t sz)
 {
   size_t bit_no;
   ptr_t p, plim;
@@ -356,7 +357,7 @@ GC_reclaim_check(struct hblk *hbp, const hdr *hhdr, size_t sz)
   plim = p + HBLKSIZE - sz;
   for (bit_no = 0; ADDR_GE(plim, p); bit_no += MARK_BIT_OFFSET(sz), p += sz) {
     if (!mark_bit_from_hdr(hhdr, bit_no))
-      GC_add_leaked(p);
+      GC_add_leaked(mctx, p);
   }
 }
 
@@ -377,25 +378,25 @@ GC_reclaim_check(struct hblk *hbp, const hdr *hhdr, size_t sz)
 #endif
 
 GC_INNER ptr_t
-GC_reclaim_generic(struct hblk *hbp, hdr *hhdr, size_t sz, GC_bool init,
+GC_reclaim_generic(struct mgc_arena *mctx, struct hblk *hbp, hdr *hhdr, size_t sz, GC_bool init,
                    ptr_t list, word *pcount)
 {
   ptr_t result;
 
   GC_ASSERT(I_HOLD_LOCK());
-  GC_ASSERT(GC_find_header(hbp) == hhdr);
+  GC_ASSERT(GC_find_header(mctx, hbp) == hhdr);
   /* else */ {
     if (init || GC_debugging_started) {
-      result = GC_reclaim_clear(hbp, hhdr, sz, list, pcount);
+      result = GC_reclaim_clear(mctx, hbp, hhdr, sz, list, pcount);
     } else {
 #ifndef AO_HAVE_load
       GC_ASSERT(IS_PTRFREE(hhdr));
 #endif
-      result = GC_reclaim_uninit(hbp, hhdr, sz, list, pcount);
+      result = GC_reclaim_uninit(mctx, hbp, hhdr, sz, list, pcount);
     }
   }
   if (IS_UNCOLLECTABLE(hhdr->hb_obj_kind))
-    GC_set_hdr_marks(hhdr);
+    GC_set_hdr_marks(mctx, hhdr);
   return result;
 }
 
@@ -405,7 +406,7 @@ GC_reclaim_generic(struct hblk *hbp, hdr *hhdr, size_t sz, GC_bool init,
  * be completely deallocated, then caller should perform that check.
  */
 STATIC void
-GC_reclaim_small_nonempty_block(struct hblk *hbp, size_t sz,
+GC_reclaim_small_nonempty_block(struct mgc_arena *mctx, struct hblk *hbp, size_t sz,
                                 GC_bool report_if_found)
 {
   hdr *hhdr;
@@ -415,13 +416,13 @@ GC_reclaim_small_nonempty_block(struct hblk *hbp, size_t sz,
   hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
   if (report_if_found) {
 #ifndef NO_FIND_LEAK
-    GC_reclaim_check(hbp, hhdr, sz);
+    GC_reclaim_check(mctx, hbp, hhdr, sz);
 #endif
   } else {
     struct obj_kind *ok = &GC_obj_kinds[hhdr->hb_obj_kind];
     void **flh = &ok->ok_freelist[BYTES_TO_GRANULES(sz)];
 
-    *flh = GC_reclaim_generic(hbp, hhdr, sz, ok->ok_init, (ptr_t)(*flh),
+    *flh = GC_reclaim_generic(mctx, hbp, hhdr, sz, ok->ok_init, (ptr_t)(*flh),
                               (/* unsigned */ word *)&GC_bytes_found);
   }
 }
@@ -437,6 +438,7 @@ GC_reclaim_small_nonempty_block(struct hblk *hbp, size_t sz,
 STATIC void GC_CALLBACK
 GC_reclaim_block(struct hblk *hbp, void *report_if_found)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   hdr *hhdr;
   size_t sz; /*< size of objects in current block */
   struct obj_kind *ok;
@@ -460,7 +462,7 @@ GC_reclaim_block(struct hblk *hbp, void *report_if_found)
       if (report_if_found) {
         GC_ASSERT(hbp == hhdr->hb_block);
 #ifndef NO_FIND_LEAK
-        GC_add_leaked((ptr_t)hbp);
+        GC_add_leaked(mctx, (ptr_t)hbp);
 #endif
       } else {
         GC_ASSERT(hbp == hhdr->hb_block);
@@ -468,7 +470,7 @@ GC_reclaim_block(struct hblk *hbp, void *report_if_found)
           GC_large_allocd_bytes -= HBLKSIZE * OBJ_SZ_TO_BLOCKS(sz);
         }
         GC_bytes_found += (GC_signed_word)sz;
-        GC_freehblk(hbp);
+        GC_freehblk(mctx, hbp);
         FREE_PROFILER_HOOK(hbp);
       }
     } else {
@@ -479,7 +481,7 @@ GC_reclaim_block(struct hblk *hbp, void *report_if_found)
       }
     }
   } else {
-    GC_bool empty = GC_block_empty(hhdr);
+    GC_bool empty = GC_block_empty(mctx, hhdr);
 
     GC_ASSERT(sz * hhdr->hb_n_marks <= HBLKSIZE);
 #ifdef VALGRIND_TRACKING
@@ -501,14 +503,14 @@ GC_reclaim_block(struct hblk *hbp, void *report_if_found)
 #endif
     GC_ASSERT(hbp == hhdr->hb_block);
     if (report_if_found) {
-      GC_reclaim_small_nonempty_block(hbp, sz, TRUE /* `report_if_found` */);
+      GC_reclaim_small_nonempty_block(mctx, hbp, sz, TRUE /* `report_if_found` */);
     } else if (empty) {
       /* else */ {
         GC_bytes_found += (GC_signed_word)HBLKSIZE;
-        GC_freehblk(hbp);
+        GC_freehblk(mctx, hbp);
         FREE_PROFILER_HOOK(hbp);
       }
-    } else if (GC_find_leak_inner || !GC_block_nearly_full(hhdr, sz)) {
+    } else if (GC_find_leak_inner || !GC_block_nearly_full(mctx, hhdr, sz)) {
       /* Group of smaller objects, enqueue the real work. */
       struct hblk **rlh = ok->ok_reclaim_list;
 
@@ -542,7 +544,7 @@ GC_reclaim_block(struct hblk *hbp, void *report_if_found)
  * objects.
  */
 STATIC void
-GC_clear_fl_links(void **flp)
+GC_clear_fl_links(struct mgc_arena *mctx, void **flp)
 {
   void *next;
 
@@ -553,7 +555,7 @@ GC_clear_fl_links(void **flp)
 }
 
 GC_INNER void
-GC_start_reclaim(GC_bool report_if_found)
+GC_start_reclaim(struct mgc_arena *mctx, GC_bool report_if_found)
 {
   int kind;
 
@@ -580,7 +582,7 @@ GC_start_reclaim(GC_bool report_if_found)
            ADDR_LT((ptr_t)fop, (ptr_t)lim); fop++) {
         if (*fop != NULL) {
           if (should_clobber) {
-            GC_clear_fl_links(fop);
+            GC_clear_fl_links(mctx, fop);
           } else {
             *fop = NULL;
           }
@@ -602,12 +604,12 @@ GC_start_reclaim(GC_bool report_if_found)
   /*
    * This is a very stupid thing to do.  We make it possible anyway.
    */
-  GC_reclaim_all((GC_stop_func)0, FALSE);
+  GC_reclaim_all(mctx, (GC_stop_func)0, FALSE);
 #endif
 }
 
 GC_INNER void
-GC_continue_reclaim(size_t lg, int kind)
+GC_continue_reclaim(struct mgc_arena *mctx, size_t lg, int kind)
 {
   struct hblk *hbp;
   struct obj_kind *ok = &GC_obj_kinds[kind];
@@ -625,7 +627,7 @@ GC_continue_reclaim(size_t lg, int kind)
     const hdr *hhdr = HDR(hbp);
 
     *rlh = hhdr->hb_next;
-    GC_reclaim_small_nonempty_block(hbp, hhdr->hb_sz, FALSE);
+    GC_reclaim_small_nonempty_block(mctx, hbp, hhdr->hb_sz, FALSE);
     if (*flh != NULL) {
       /* The appropriate free list is nonempty. */
       break;
@@ -634,7 +636,7 @@ GC_continue_reclaim(size_t lg, int kind)
 }
 
 GC_INNER GC_bool
-GC_reclaim_all(GC_stop_func stop_func, GC_bool ignore_old)
+GC_reclaim_all(struct mgc_arena *mctx, GC_stop_func stop_func, GC_bool ignore_old)
 {
   size_t lg;
   int kind;
@@ -667,7 +669,7 @@ GC_reclaim_all(GC_stop_func stop_func, GC_bool ignore_old)
            * It is likely we will need it this time, too.  It has been
            * touched recently, so this should not trigger paging.
            */
-          GC_reclaim_small_nonempty_block(hbp, hhdr->hb_sz, FALSE);
+          GC_reclaim_small_nonempty_block(mctx, hbp, hhdr->hb_sz, FALSE);
         }
       }
     }
@@ -694,6 +696,7 @@ struct enumerate_reachable_s {
 STATIC void GC_CALLBACK
 GC_do_enumerate_reachable_objects(struct hblk *hbp, void *ed_ptr)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   const hdr *hhdr = HDR(hbp);
   ptr_t p, plim;
   const struct enumerate_reachable_s *ped
@@ -701,7 +704,7 @@ GC_do_enumerate_reachable_objects(struct hblk *hbp, void *ed_ptr)
   size_t sz = hhdr->hb_sz;
   size_t bit_no;
 
-  if (GC_block_empty(hhdr))
+  if (GC_block_empty(mctx, hhdr))
     return;
 
   p = hbp->hb_body;

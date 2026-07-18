@@ -55,6 +55,7 @@
 GC_API void GC_CALL
 GC_iterate_free_hblks(GC_walk_free_blk_fn fn, void *client_data)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   int i;
 
   for (i = 0; i <= N_HBLK_FLS; ++i) {
@@ -71,7 +72,7 @@ GC_iterate_free_hblks(GC_walk_free_blk_fn fn, void *client_data)
 
 #ifndef GC_NO_DEINIT
 GC_INNER void
-GC_reset_freelist(void)
+GC_reset_freelist(struct mgc_arena *mctx)
 {
   BZERO(GC_hblkfreelist, sizeof(GC_hblkfreelist));
   BZERO(GC_free_bytes, sizeof(GC_free_bytes));
@@ -84,7 +85,7 @@ GC_reset_freelist(void)
  * minus `GC_large_allocd_bytes`.  If there is no such `n`, return 0.
  */
 GC_INLINE size_t
-GC_enough_large_bytes_left(void)
+GC_enough_large_bytes_left(struct mgc_arena *mctx)
 {
   size_t n;
   word bytes = GC_large_allocd_bytes;
@@ -100,7 +101,7 @@ GC_enough_large_bytes_left(void)
 
 /* Map a number of blocks to the appropriate large block free-list index. */
 STATIC size_t
-GC_hblk_fl_from_blocks(size_t blocks_needed)
+GC_hblk_fl_from_blocks(struct mgc_arena *mctx, size_t blocks_needed)
 {
   if (blocks_needed <= UNIQUE_THRESHOLD)
     return blocks_needed;
@@ -128,7 +129,7 @@ add_hb_sz(struct hblk *h, int i, void *total_free_ptr)
 }
 
 GC_INNER word
-GC_compute_large_free_bytes(void)
+GC_compute_large_free_bytes(struct mgc_arena *mctx)
 {
   word total_free = 0;
 
@@ -143,7 +144,7 @@ GC_compute_large_free_bytes(void)
  * `lb_adjusted` and `kind` of objects.  Return `FALSE` on failure.
  */
 static GC_bool
-setup_header(hdr *hhdr, struct hblk *block, size_t lb_adjusted, int kind,
+setup_header(struct mgc_arena *mctx, hdr *hhdr, struct hblk *block, size_t lb_adjusted, int kind,
              unsigned flags)
 {
   const struct obj_kind *ok;
@@ -206,7 +207,7 @@ setup_header(hdr *hhdr, struct hblk *block, size_t lb_adjusted, int kind,
   {
     size_t lg = BYTES_TO_GRANULES(lb_adjusted);
 
-    if (UNLIKELY(!GC_add_map_entry(lg))) {
+    if (UNLIKELY(!GC_add_map_entry(mctx, lg))) {
       /* Make it look like a valid block. */
       hhdr->hb_sz = HBLKSIZE;
       hhdr->hb_descr = 0;
@@ -219,7 +220,7 @@ setup_header(hdr *hhdr, struct hblk *block, size_t lb_adjusted, int kind,
 #endif
 
   /* Clear mark bits. */
-  GC_clear_hdr_marks(hhdr);
+  GC_clear_hdr_marks(mctx, hhdr);
 
   hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
   return TRUE;
@@ -230,7 +231,7 @@ setup_header(hdr *hhdr, struct hblk *block, size_t lb_adjusted, int kind,
  * `index`).
  */
 STATIC void
-GC_remove_from_fl_at(hdr *hhdr, size_t index)
+GC_remove_from_fl_at(struct mgc_arena *mctx, hdr *hhdr, size_t index)
 {
   GC_ASSERT(modHBLKSZ(hhdr->hb_sz) == 0);
   if (NULL == hhdr->hb_prev) {
@@ -258,23 +259,23 @@ GC_remove_from_fl_at(hdr *hhdr, size_t index)
  * size-appropriate free list).
  */
 GC_INLINE void
-GC_remove_from_fl(hdr *hhdr)
+GC_remove_from_fl(struct mgc_arena *mctx, hdr *hhdr)
 {
-  GC_remove_from_fl_at(hhdr, GC_hblk_fl_from_blocks(divHBLKSZ(hhdr->hb_sz)));
+  GC_remove_from_fl_at(mctx, hhdr, GC_hblk_fl_from_blocks(mctx, divHBLKSZ(hhdr->hb_sz)));
 }
 
 /* Return a pointer to the block ending just before `h`, if any. */
 static struct hblk *
-get_block_ending_at(struct hblk *h)
+get_block_ending_at(struct mgc_arena *mctx, struct hblk *h)
 {
   struct hblk *p = h - 1;
   hdr *hhdr;
 
   GET_HDR(p, hhdr);
   if (hhdr != NULL) {
-    return GC_find_starting_hblk(p, &hhdr);
+    return GC_find_starting_hblk(mctx, p, &hhdr);
   }
-  p = GC_prev_block(p);
+  p = GC_prev_block(mctx, p);
   if (p != NULL) {
     hhdr = HDR(p);
     if ((ptr_t)p + hhdr->hb_sz == (ptr_t)h) {
@@ -286,9 +287,9 @@ get_block_ending_at(struct hblk *h)
 
 /* Return a pointer to the free block ending just before `h`, if any. */
 STATIC struct hblk *
-GC_free_block_ending_at(struct hblk *h)
+GC_free_block_ending_at(struct mgc_arena *mctx, struct hblk *h)
 {
-  struct hblk *p = get_block_ending_at(h);
+  struct hblk *p = get_block_ending_at(mctx, h);
 
   if (p != NULL) {
     const hdr *hhdr = HDR(p);
@@ -305,16 +306,16 @@ GC_free_block_ending_at(struct hblk *h)
  * free lists sorted by address.
  */
 STATIC void
-GC_add_to_fl(struct hblk *h, hdr *hhdr)
+GC_add_to_fl(struct mgc_arena *mctx, struct hblk *h, hdr *hhdr)
 {
-  size_t index = GC_hblk_fl_from_blocks(divHBLKSZ(hhdr->hb_sz));
+  size_t index = GC_hblk_fl_from_blocks(mctx, divHBLKSZ(hhdr->hb_sz));
   struct hblk *second = GC_hblkfreelist[index];
 
 #if defined(GC_ASSERTIONS) && !defined(USE_MUNMAP) && !defined(CHERI_PURECAP)
   {
     const struct hblk *next = (struct hblk *)((ptr_t)h + hhdr->hb_sz);
     const hdr *nexthdr = HDR(next);
-    const struct hblk *prev = GC_free_block_ending_at(h);
+    const struct hblk *prev = GC_free_block_ending_at(mctx, h);
     const hdr *prevhdr = HDR(prev);
 
     GC_ASSERT(NULL == nexthdr || !HBLK_IS_FREE(nexthdr)
@@ -354,14 +355,14 @@ GC_add_to_fl(struct hblk *h, hdr *hhdr)
  * from its current state of mapped/unmapped to the opposite state.
  */
 static int
-calc_num_unmapped_regions_delta(struct hblk *h, const hdr *hhdr)
+calc_num_unmapped_regions_delta(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
 {
-  const struct hblk *prev = get_block_ending_at(h);
+  const struct hblk *prev = get_block_ending_at(mctx, h);
   const struct hblk *next;
   GC_bool prev_unmapped = FALSE;
   GC_bool next_unmapped = FALSE;
 
-  next = GC_next_block((struct hblk *)((ptr_t)h + hhdr->hb_sz), TRUE);
+  next = GC_next_block(mctx, (struct hblk *)((ptr_t)h + hhdr->hb_sz), TRUE);
   /* Ensure next is contiguous with `h`. */
   if (next != HBLK_PAGE_ALIGNED((ptr_t)h + hhdr->hb_sz)) {
     next = NULL;
@@ -403,10 +404,10 @@ calc_num_unmapped_regions_delta(struct hblk *h, const hdr *hhdr)
  * its current state of mapped/unmapped to the opposite state.
  */
 GC_INLINE void
-GC_adjust_num_unmapped(struct hblk *h, const hdr *hhdr)
+GC_adjust_num_unmapped(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
 {
 #  ifdef COUNT_UNMAPPED_REGIONS
-  GC_num_unmapped_regions += calc_num_unmapped_regions_delta(h, hhdr);
+  GC_num_unmapped_regions += calc_num_unmapped_regions_delta(mctx, h, hhdr);
 #  else
   UNUSED_ARG(h);
   UNUSED_ARG(hhdr);
@@ -414,7 +415,7 @@ GC_adjust_num_unmapped(struct hblk *h, const hdr *hhdr)
 }
 
 GC_INNER void
-GC_unmap_old(unsigned threshold)
+GC_unmap_old(struct mgc_arena *mctx, unsigned threshold)
 {
   size_t i;
 
@@ -448,7 +449,7 @@ GC_unmap_old(unsigned threshold)
          * too many unmapped regions, or if unmapping reduces the number
          * of regions.
          */
-        int delta = calc_num_unmapped_regions_delta(h, hhdr);
+        int delta = calc_num_unmapped_regions_delta(mctx, h, hhdr);
         GC_signed_word regions = GC_num_unmapped_regions + delta;
 
         if (delta >= 0 && regions >= GC_UNMAPPED_REGIONS_SOFT_LIMIT) {
@@ -457,7 +458,7 @@ GC_unmap_old(unsigned threshold)
         }
         GC_num_unmapped_regions = regions;
 #  endif
-        GC_unmap((ptr_t)h, hhdr->hb_sz);
+        GC_unmap(mctx, (ptr_t)h, hhdr->hb_sz);
         hhdr->hb_flags |= WAS_UNMAPPED;
       }
     }
@@ -465,7 +466,7 @@ GC_unmap_old(unsigned threshold)
 }
 
 GC_INNER GC_bool
-GC_merge_unmapped(void)
+GC_merge_unmapped(struct mgc_arena *mctx)
 {
   size_t i;
   GC_bool merged = FALSE;
@@ -511,35 +512,35 @@ GC_merge_unmapped(void)
       if (IS_MAPPED(hhdr) && !IS_MAPPED(nexthdr)) {
         /* Make both consistent, so that we can merge. */
         if (size > next_size) {
-          GC_adjust_num_unmapped(next, nexthdr);
-          GC_remap((ptr_t)next, next_size);
+          GC_adjust_num_unmapped(mctx, next, nexthdr);
+          GC_remap(mctx, (ptr_t)next, next_size);
         } else {
-          GC_adjust_num_unmapped(h, hhdr);
-          GC_unmap((ptr_t)h, size);
-          GC_unmap_gap((ptr_t)h, size, (ptr_t)next, next_size);
+          GC_adjust_num_unmapped(mctx, h, hhdr);
+          GC_unmap(mctx, (ptr_t)h, size);
+          GC_unmap_gap(mctx, (ptr_t)h, size, (ptr_t)next, next_size);
           hhdr->hb_flags |= WAS_UNMAPPED;
         }
       } else if (IS_MAPPED(nexthdr) && !IS_MAPPED(hhdr)) {
         if (size > next_size) {
-          GC_adjust_num_unmapped(next, nexthdr);
-          GC_unmap((ptr_t)next, next_size);
-          GC_unmap_gap((ptr_t)h, size, (ptr_t)next, next_size);
+          GC_adjust_num_unmapped(mctx, next, nexthdr);
+          GC_unmap(mctx, (ptr_t)next, next_size);
+          GC_unmap_gap(mctx, (ptr_t)h, size, (ptr_t)next, next_size);
         } else {
-          GC_adjust_num_unmapped(h, hhdr);
-          GC_remap((ptr_t)h, size);
+          GC_adjust_num_unmapped(mctx, h, hhdr);
+          GC_remap(mctx, (ptr_t)h, size);
           hhdr->hb_flags &= (unsigned char)~WAS_UNMAPPED;
           hhdr->hb_last_reclaimed = nexthdr->hb_last_reclaimed;
         }
       } else if (!IS_MAPPED(hhdr) && !IS_MAPPED(nexthdr)) {
         /* Unmap any gap in the middle. */
-        GC_unmap_gap((ptr_t)h, size, (ptr_t)next, next_size);
+        GC_unmap_gap(mctx, (ptr_t)h, size, (ptr_t)next, next_size);
       }
       /* If they are both unmapped, we merge, but leave unmapped. */
-      GC_remove_from_fl_at(hhdr, i);
-      GC_remove_from_fl(nexthdr);
+      GC_remove_from_fl_at(mctx, hhdr, i);
+      GC_remove_from_fl(mctx, nexthdr);
       hhdr->hb_sz += nexthdr->hb_sz;
-      GC_remove_header(next);
-      GC_add_to_fl(h, hhdr);
+      GC_remove_header(mctx, next);
+      GC_add_to_fl(mctx, h, hhdr);
       merged = TRUE;
       /* Start over at the beginning of list. */
       h = GC_hblkfreelist[i];
@@ -559,7 +560,7 @@ GC_merge_unmapped(void)
  * is the header for it.
  */
 STATIC struct hblk *
-GC_get_first_part(struct hblk *h, hdr *hhdr, size_t size_needed, size_t index)
+GC_get_first_part(struct mgc_arena *mctx, struct hblk *h, hdr *hhdr, size_t size_needed, size_t index)
 {
   size_t total_size;
   struct hblk *rest;
@@ -569,12 +570,12 @@ GC_get_first_part(struct hblk *h, hdr *hhdr, size_t size_needed, size_t index)
   GC_ASSERT(modHBLKSZ(size_needed) == 0);
   total_size = hhdr->hb_sz;
   GC_ASSERT(modHBLKSZ(total_size) == 0);
-  GC_remove_from_fl_at(hhdr, index);
+  GC_remove_from_fl_at(mctx, hhdr, index);
   if (total_size == size_needed)
     return h;
 
   rest = (struct hblk *)((ptr_t)h + size_needed);
-  rest_hdr = GC_install_header(rest);
+  rest_hdr = GC_install_header(mctx, rest);
   if (UNLIKELY(NULL == rest_hdr)) {
     /* FIXME: This is likely to be very bad news... */
     WARN("Header allocation failed: dropping block\n", 0);
@@ -587,7 +588,7 @@ GC_get_first_part(struct hblk *h, hdr *hhdr, size_t size_needed, size_t index)
   /* Mark `h` as non-free, to avoid assertion about adjacent free blocks. */
   hhdr->hb_flags &= (unsigned char)~FREE_BLK;
 #endif
-  GC_add_to_fl(rest, rest_hdr);
+  GC_add_to_fl(mctx, rest, rest_hdr);
   return h;
 }
 
@@ -604,7 +605,7 @@ GC_get_first_part(struct hblk *h, hdr *hhdr, size_t size_needed, size_t index)
  * The code is cleaner this way.)
  */
 STATIC void
-GC_split_block(struct hblk *hbp, hdr *hhdr, struct hblk *last_hbp,
+GC_split_block(struct mgc_arena *mctx, struct hblk *hbp, hdr *hhdr, struct hblk *last_hbp,
                hdr *last_hdr, size_t index /* of free list */)
 {
   size_t h_size = (size_t)((ptr_t)last_hbp - (ptr_t)hbp);
@@ -631,11 +632,11 @@ GC_split_block(struct hblk *hbp, hdr *hhdr, struct hblk *last_hbp,
   hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
 #endif
   hhdr->hb_sz = h_size;
-  GC_add_to_fl(hbp, hhdr);
+  GC_add_to_fl(mctx, hbp, hhdr);
   last_hdr->hb_flags |= FREE_BLK;
 }
 
-STATIC struct hblk *GC_allochblk_nth(size_t lb_adjusted, int kind,
+STATIC struct hblk *GC_allochblk_nth(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
                                      unsigned flags, size_t index,
                                      int may_split, size_t align_m1);
 
@@ -644,7 +645,7 @@ STATIC struct hblk *GC_allochblk_nth(size_t lb_adjusted, int kind,
 #endif
 
 GC_INNER struct hblk *
-GC_allochblk(size_t lb_adjusted, int kind,
+GC_allochblk(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
              unsigned flags /* `IGNORE_OFF_PAGE` or 0 */, size_t align_m1)
 {
   size_t blocks, start_list;
@@ -659,9 +660,9 @@ GC_allochblk(size_t lb_adjusted, int kind,
                >= (GC_SIZE_MAX >> 1)))
     return NULL; /* overflow */
 
-  start_list = GC_hblk_fl_from_blocks(blocks);
+  start_list = GC_hblk_fl_from_blocks(mctx, blocks);
   /* Try for an exact match first. */
-  result = GC_allochblk_nth(lb_adjusted, kind, flags, start_list, FALSE,
+  result = GC_allochblk_nth(mctx, lb_adjusted, kind, flags, start_list, FALSE,
                             align_m1);
   if (result != NULL)
     return result;
@@ -669,7 +670,7 @@ GC_allochblk(size_t lb_adjusted, int kind,
   may_split = TRUE;
   if (GC_use_entire_heap || GC_dont_gc
       || GC_heapsize - GC_large_free_bytes < GC_requested_heapsize
-      || GC_incremental || !GC_should_collect()) {
+      || GC_incremental || !GC_should_collect(mctx)) {
     /* Should use more of the heap, even if it requires splitting. */
     split_limit = N_HBLK_FLS;
   } else if (GC_finalizer_bytes_freed > (GC_heapsize >> 4)) {
@@ -685,7 +686,7 @@ GC_allochblk(size_t lb_adjusted, int kind,
      * that should be safe.  It means that we can use the full heap
      * if we allocate only small objects.
      */
-    split_limit = GC_enough_large_bytes_left();
+    split_limit = GC_enough_large_bytes_left(mctx);
 #ifdef USE_MUNMAP
     if (split_limit > 0)
       may_split = AVOID_SPLIT_REMAPPED;
@@ -699,7 +700,7 @@ GC_allochblk(size_t lb_adjusted, int kind,
     ++start_list;
   }
   for (; start_list <= split_limit; ++start_list) {
-    result = GC_allochblk_nth(lb_adjusted, kind, flags, start_list, may_split,
+    result = GC_allochblk_nth(mctx, lb_adjusted, kind, flags, start_list, may_split,
                               align_m1);
     if (result != NULL)
       break;
@@ -710,7 +711,7 @@ GC_allochblk(size_t lb_adjusted, int kind,
 #define ALIGN_PAD_SZ(p, align_m1) (((align_m1) + 1 - (size_t)ADDR(p)) & (align_m1))
 
 static GC_bool
-next_hblk_fits_better(const hdr *hhdr, size_t size_avail, size_t size_needed,
+next_hblk_fits_better(struct mgc_arena *mctx, const hdr *hhdr, size_t size_avail, size_t size_needed,
                       size_t align_m1)
 {
   const hdr *nexthdr;
@@ -738,7 +739,7 @@ next_hblk_fits_better(const hdr *hhdr, size_t size_avail, size_t size_needed,
 }
 
 static struct hblk *
-find_non_bl_hblk(struct hblk *last_hbp, size_t size_remain,
+find_non_bl_hblk(struct mgc_arena *mctx, struct hblk *last_hbp, size_t size_remain,
                  size_t eff_size_needed, size_t align_m1)
 {
 #ifdef NO_BLACK_LISTING
@@ -768,7 +769,7 @@ find_non_bl_hblk(struct hblk *last_hbp, size_t size_remain,
  * that we will recover some later.  `hhdr` should correspond to `hbp`.
  */
 static void
-drop_hblk_in_chunks(size_t n, struct hblk *hbp, hdr *hhdr)
+drop_hblk_in_chunks(struct mgc_arena *mctx, size_t n, struct hblk *hbp, hdr *hhdr)
 {
   size_t total_size = hhdr->hb_sz;
   const struct hblk *limit = hbp + divHBLKSZ(total_size);
@@ -777,23 +778,23 @@ drop_hblk_in_chunks(size_t n, struct hblk *hbp, hdr *hhdr)
   GC_ASSERT(modHBLKSZ(total_size) == 0 && total_size > 0);
   GC_large_free_bytes -= total_size;
   GC_bytes_dropped += total_size;
-  GC_remove_from_fl_at(hhdr, n);
+  GC_remove_from_fl_at(mctx, hhdr, n);
   do {
-    (void)setup_header(hhdr, hbp, HBLKSIZE, PTRFREE, 0); /*< cannot fail */
+    (void)setup_header(mctx, hhdr, hbp, HBLKSIZE, PTRFREE, 0); /*< cannot fail */
     if (GC_debugging_started)
       BZERO(hbp, HBLKSIZE);
     hbp++;
     if (ADDR_GE(hbp, limit))
       break;
 
-    hhdr = GC_install_header(hbp);
+    hhdr = GC_install_header(mctx, hbp);
   } while (LIKELY(hhdr != NULL)); /*< no header allocation failure? */
 }
 #endif /* !NO_BLACK_LISTING */
 
 #if (defined(MPROTECT_VDB) || defined(UFFDWP_VDB)) && defined(DONT_PROTECT_PTRFREE)
 static GC_bool
-is_hblks_mix_in_page(struct hblk *hbp, GC_bool is_ptrfree)
+is_hblks_mix_in_page(struct mgc_arena *mctx, struct hblk *hbp, GC_bool is_ptrfree)
 {
   struct hblk *h = HBLK_PAGE_ALIGNED(hbp);
   size_t i, cnt = divHBLKSZ(GC_page_size);
@@ -809,7 +810,7 @@ is_hblks_mix_in_page(struct hblk *hbp, GC_bool is_ptrfree)
     GET_HDR(&h[i], hhdr);
     if (NULL == hhdr)
       continue;
-    (void)GC_find_starting_hblk(&h[i], &hhdr);
+    (void)GC_find_starting_hblk(mctx, &h[i], &hhdr);
     if (!HBLK_IS_FREE(hhdr)) {
       /* It is OK to check only the first found occupied block. */
       return IS_PTRFREE(hhdr) != is_ptrfree;
@@ -830,7 +831,7 @@ is_hblks_mix_in_page(struct hblk *hbp, GC_bool is_ptrfree)
  * `align_m1` value should be less than `GC_SIZE_MAX / 2`.
  */
 STATIC struct hblk *
-GC_allochblk_nth(size_t lb_adjusted, int kind, unsigned flags, size_t index,
+GC_allochblk_nth(struct mgc_arena *mctx, size_t lb_adjusted, int kind, unsigned flags, size_t index,
                  int may_split, size_t align_m1)
 {
   struct hblk *hbp, *last_hbp;
@@ -868,7 +869,7 @@ retry:
        * This prevents us from disassembling a single large block to get
        * tiny blocks.
        */
-      if (next_hblk_fits_better(hhdr, size_avail, size_needed, align_m1))
+      if (next_hblk_fits_better(mctx, hhdr, size_avail, size_needed, align_m1))
         continue;
     }
 
@@ -889,7 +890,7 @@ retry:
         && (!GC_incremental /*< not enabled yet */
             || GC_is_mprotect_vdb())
 #  endif
-        && is_hblks_mix_in_page(hbp, kind == PTRFREE))
+        && is_hblks_mix_in_page(mctx, hbp, kind == PTRFREE))
       continue;
 #endif
 
@@ -899,7 +900,7 @@ retry:
       break;
     }
 
-    last_hbp = find_non_bl_hblk(
+    last_hbp = find_non_bl_hblk(mctx, 
         hbp, size_avail - size_needed,
         (flags & IGNORE_OFF_PAGE) != 0 ? HBLKSIZE : size_needed, align_m1);
     /* Is non-black-listed part of enough size? */
@@ -924,7 +925,7 @@ retry:
         && IS_MAPPED(hhdr) && (++GC_drop_blacklisted_count & 3) == 0) {
       const struct hblk *prev = hhdr->hb_prev;
 
-      drop_hblk_in_chunks(index, hbp, hhdr);
+      drop_hblk_in_chunks(mctx, index, hbp, hhdr);
       if (NULL == prev)
         goto retry;
       /* Restore `hhdr` to point at free block. */
@@ -949,20 +950,20 @@ retry:
 
   GC_ASSERT((ADDR(last_hbp) & align_m1) == 0);
   if (last_hbp != hbp) {
-    hdr *last_hdr = GC_install_header(last_hbp);
+    hdr *last_hdr = GC_install_header(mctx, last_hbp);
 
     if (UNLIKELY(NULL == last_hdr))
       return NULL;
 #ifdef USE_MUNMAP
     /* Make sure it is mapped before we mangle it. */
     if (!IS_MAPPED(hhdr)) {
-      GC_adjust_num_unmapped(hbp, hhdr);
-      GC_remap((ptr_t)hbp, hhdr->hb_sz);
+      GC_adjust_num_unmapped(mctx, hbp, hhdr);
+      GC_remap(mctx, (ptr_t)hbp, hhdr->hb_sz);
       hhdr->hb_flags &= (unsigned char)~WAS_UNMAPPED;
     }
 #endif
     /* Split the block at `last_hbp`. */
-    GC_split_block(hbp, hhdr, last_hbp, last_hdr, index);
+    GC_split_block(mctx, hbp, hhdr, last_hbp, last_hdr, index);
     /*
      * We must now allocate `last_hbp`, since it may be on the wrong
      * free list.
@@ -974,8 +975,8 @@ retry:
 
 #ifdef USE_MUNMAP
   if (!IS_MAPPED(hhdr)) {
-    GC_adjust_num_unmapped(hbp, hhdr);
-    GC_remap((ptr_t)hbp, hhdr->hb_sz);
+    GC_adjust_num_unmapped(mctx, hbp, hhdr);
+    GC_remap(mctx, (ptr_t)hbp, hhdr->hb_sz);
     hhdr->hb_flags &= (unsigned char)~WAS_UNMAPPED;
     /* Note: this may leave adjacent, mapped free blocks. */
   }
@@ -984,22 +985,22 @@ retry:
    * `hbp` may be on the wrong free list; the parameter `index` is
    * important.
    */
-  hbp = GC_get_first_part(hbp, hhdr, size_needed, index);
+  hbp = GC_get_first_part(mctx, hbp, hhdr, size_needed, index);
   if (UNLIKELY(NULL == hbp))
     return NULL;
 
   /* Add it to map of valid blocks. */
-  if (UNLIKELY(!GC_install_counts(hbp, size_needed)))
+  if (UNLIKELY(!GC_install_counts(mctx, hbp, size_needed)))
     return NULL; /*< note: this leaks memory under very rare conditions */
 
   /* Set up the header. */
   GC_ASSERT(HDR(hbp) == hhdr);
 #ifdef MARK_BIT_PER_OBJ
-  (void)setup_header(hhdr, hbp, lb_adjusted, kind, flags);
+  (void)setup_header(mctx, hhdr, hbp, lb_adjusted, kind, flags);
   /* Result is always `TRUE`, not checked to avoid a cppcheck warning. */
 #else
-  if (UNLIKELY(!setup_header(hhdr, hbp, lb_adjusted, kind, flags))) {
-    GC_remove_counts(hbp, size_needed);
+  if (UNLIKELY(!setup_header(mctx, hhdr, hbp, lb_adjusted, kind, flags))) {
+    GC_remove_counts(mctx, hbp, size_needed);
     return NULL; /*< ditto */
   }
 #endif
@@ -1031,7 +1032,7 @@ GC_free_profiler_hook(void *p)
 #endif /* VALGRIND_TRACKING */
 
 GC_INNER void
-GC_freehblk(struct hblk *hbp)
+GC_freehblk(struct mgc_arena *mctx, struct hblk *hbp)
 {
   const struct hblk *next;
   struct hblk *prev;
@@ -1048,7 +1049,7 @@ GC_freehblk(struct hblk *hbp)
      */
     ABORT("Deallocating excessively large block.  Too large an allocation?");
   }
-  GC_remove_counts(hbp, size);
+  GC_remove_counts(mctx, hbp, size);
   hhdr->hb_sz = size;
 #ifdef USE_MUNMAP
   hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
@@ -1063,7 +1064,7 @@ GC_freehblk(struct hblk *hbp)
   hhdr->hb_flags |= FREE_BLK;
   next = (struct hblk *)((ptr_t)hbp + size);
   GET_HDR(next, nexthdr);
-  prev = GC_free_block_ending_at(hbp);
+  prev = GC_free_block_ending_at(mctx, hbp);
   /* Coalesce with successor, if possible. */
   if (nexthdr != NULL && HBLK_IS_FREE(nexthdr)
       && IS_MAPPED(nexthdr)
@@ -1077,9 +1078,9 @@ GC_freehblk(struct hblk *hbp)
       && CAPABILITY_COVERS_RANGE(hbp, ADDR(next), ADDR(next) + nexthdr->hb_sz)
 #endif
       && !BLOCKS_MERGE_OVERFLOW(hhdr, nexthdr)) {
-    GC_remove_from_fl(nexthdr);
+    GC_remove_from_fl(mctx, nexthdr);
     hhdr->hb_sz += nexthdr->hb_sz;
-    GC_remove_header(next);
+    GC_remove_header(mctx, next);
   }
 
   /* Coalesce with predecessor, if possible. */
@@ -1091,12 +1092,12 @@ GC_freehblk(struct hblk *hbp)
         && cheri_base_get(hbp) <= ADDR(prev)
 #endif
         && !BLOCKS_MERGE_OVERFLOW(prevhdr, hhdr)) {
-      GC_remove_from_fl(prevhdr);
+      GC_remove_from_fl(mctx, prevhdr);
       prevhdr->hb_sz += hhdr->hb_sz;
 #ifdef USE_MUNMAP
       prevhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
 #endif
-      GC_remove_header(hbp);
+      GC_remove_header(mctx, hbp);
       hbp = prev;
       hhdr = prevhdr;
     }
@@ -1107,5 +1108,5 @@ GC_freehblk(struct hblk *hbp)
    */
 
   GC_large_free_bytes += size;
-  GC_add_to_fl(hbp, hhdr);
+  GC_add_to_fl(mctx, hbp, hhdr);
 }

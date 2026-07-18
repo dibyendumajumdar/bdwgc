@@ -20,12 +20,12 @@
 
 /* Allocate reclaim list for the kind.  Returns `TRUE` on success. */
 STATIC GC_bool
-GC_alloc_reclaim_list(struct obj_kind *ok)
+GC_alloc_reclaim_list(struct mgc_arena *mctx, struct obj_kind *ok)
 {
   struct hblk **result;
 
   GC_ASSERT(I_HOLD_LOCK());
-  result = (struct hblk **)GC_scratch_alloc((MAXOBJGRANULES + 1)
+  result = (struct hblk **)GC_scratch_alloc(mctx, (MAXOBJGRANULES + 1)
                                             * sizeof(struct hblk *));
   if (UNLIKELY(NULL == result))
     return FALSE;
@@ -46,7 +46,7 @@ GC_alloc_reclaim_list(struct obj_kind *ok)
  * accounting.
  */
 STATIC ptr_t
-GC_alloc_large(size_t lb_adjusted, int kind, unsigned flags, size_t align_m1)
+GC_alloc_large(struct mgc_arena *mctx, size_t lb_adjusted, int kind, unsigned flags, size_t align_m1)
 {
   /*
    * TODO: It is unclear which retries limit is sufficient (value of 3 leads
@@ -70,13 +70,13 @@ GC_alloc_large(size_t lb_adjusted, int kind, unsigned flags, size_t align_m1)
 
   /* Do our share of marking work. */
   if (GC_incremental && !GC_dont_gc) {
-    GC_collect_a_little_inner(n_blocks);
+    GC_collect_a_little_inner(mctx, n_blocks);
   }
 
-  h = GC_allochblk(lb_adjusted, kind, flags, align_m1);
+  h = GC_allochblk(mctx, lb_adjusted, kind, flags, align_m1);
 #ifdef USE_MUNMAP
-  if (NULL == h && GC_merge_unmapped()) {
-    h = GC_allochblk(lb_adjusted, kind, flags, align_m1);
+  if (NULL == h && GC_merge_unmapped(mctx)) {
+    h = GC_allochblk(mctx, lb_adjusted, kind, flags, align_m1);
   }
 #endif
   for (retry_cnt = 0; NULL == h; retry_cnt++) {
@@ -86,9 +86,9 @@ GC_alloc_large(size_t lb_adjusted, int kind, unsigned flags, size_t align_m1)
      */
     if (retry_cnt > MAX_ALLOCLARGE_RETRIES)
       ABORT("Too many retries in GC_alloc_large");
-    if (UNLIKELY(!GC_collect_or_expand(n_blocks, flags, retry_cnt > 0)))
+    if (UNLIKELY(!GC_collect_or_expand(mctx, n_blocks, flags, retry_cnt > 0)))
       return NULL;
-    h = GC_allochblk(lb_adjusted, kind, flags, align_m1);
+    h = GC_allochblk(mctx, lb_adjusted, kind, flags, align_m1);
   }
 
   GC_bytes_allocd += lb_adjusted;
@@ -110,12 +110,12 @@ GC_alloc_large(size_t lb_adjusted, int kind, unsigned flags, size_t align_m1)
  * `GC_bytes_allocd`.
  */
 STATIC ptr_t
-GC_alloc_large_and_clear(size_t lb_adjusted, int kind, unsigned flags)
+GC_alloc_large_and_clear(struct mgc_arena *mctx, size_t lb_adjusted, int kind, unsigned flags)
 {
   ptr_t result;
 
   GC_ASSERT(I_HOLD_LOCK());
-  result = GC_alloc_large(lb_adjusted, kind, flags, 0 /* `align_m1` */);
+  result = GC_alloc_large(mctx, lb_adjusted, kind, flags, 0 /* `align_m1` */);
   if (LIKELY(result != NULL)
       && (GC_debugging_started || GC_obj_kinds[kind].ok_init)) {
     /* Clear the whole block, in case of `GC_realloc` call. */
@@ -130,7 +130,7 @@ GC_alloc_large_and_clear(size_t lb_adjusted, int kind, unsigned flags)
  * the length of at least `n / 4`.
  */
 STATIC void
-GC_extend_size_map(size_t i)
+GC_extend_size_map(struct mgc_arena *mctx, size_t i)
 {
   size_t original_lg = ALLOC_REQUEST_GRANS(i);
   size_t lg;
@@ -188,7 +188,7 @@ GC_extend_size_map(size_t i)
 }
 
 STATIC void *
-GC_generic_malloc_inner_small(size_t lb, int kind)
+GC_generic_malloc_inner_small(struct mgc_arena *mctx, size_t lb, int kind)
 {
   struct obj_kind *ok = &GC_obj_kinds[kind];
   size_t lg = GC_size_map[lb];
@@ -205,7 +205,7 @@ GC_generic_malloc_inner_small(size_t lb, int kind)
         lg = GC_size_map[lb];
       }
       if (0 == lg) {
-        GC_extend_size_map(lb);
+        GC_extend_size_map(mctx, lb);
         lg = GC_size_map[lb];
         GC_ASSERT(lg != 0);
       }
@@ -214,9 +214,9 @@ GC_generic_malloc_inner_small(size_t lb, int kind)
       op = *opp;
     }
     if (NULL == op) {
-      if (NULL == ok->ok_reclaim_list && !GC_alloc_reclaim_list(ok))
+      if (NULL == ok->ok_reclaim_list && !GC_alloc_reclaim_list(mctx, ok))
         return NULL;
-      op = GC_allocobj(lg, kind);
+      op = GC_allocobj(mctx, lg, kind);
       if (NULL == op)
         return NULL;
     }
@@ -228,14 +228,14 @@ GC_generic_malloc_inner_small(size_t lb, int kind)
 }
 
 GC_INNER void *
-GC_generic_malloc_inner(size_t lb, int kind, unsigned flags)
+GC_generic_malloc_inner(struct mgc_arena *mctx, size_t lb, int kind, unsigned flags)
 {
   size_t lb_adjusted;
 
   GC_ASSERT(I_HOLD_LOCK());
   GC_ASSERT(kind < MAXOBJKINDS);
   if (SMALL_OBJ(lb)) {
-    return GC_generic_malloc_inner_small(lb, kind);
+    return GC_generic_malloc_inner_small(mctx, lb, kind);
   }
 
 #if MAX_EXTRA_BYTES > 0
@@ -247,7 +247,7 @@ GC_generic_malloc_inner(size_t lb, int kind, unsigned flags)
   /* else */ {
     lb_adjusted = ADD_EXTRA_BYTES(lb);
   }
-  return GC_alloc_large_and_clear(ROUNDUP_GRANULE_SIZE(lb_adjusted), kind,
+  return GC_alloc_large_and_clear(mctx, ROUNDUP_GRANULE_SIZE(lb_adjusted), kind,
                                   flags);
 }
 
@@ -256,18 +256,18 @@ size_t GC_dbg_collect_at_malloc_min_lb = (GC_COLLECT_AT_MALLOC);
 #endif
 
 GC_INNER void *
-GC_generic_malloc_aligned(size_t lb, int kind, unsigned flags, size_t align_m1)
+GC_generic_malloc_aligned(struct mgc_arena *mctx, size_t lb, int kind, unsigned flags, size_t align_m1)
 {
   void *result;
 
   GC_ASSERT(kind < MAXOBJKINDS);
   if (UNLIKELY(get_have_errors()))
-    GC_print_all_errors();
-  GC_notify_or_invoke_finalizers();
+    GC_print_all_errors(mctx);
+  GC_notify_or_invoke_finalizers(mctx);
   GC_DBG_COLLECT_AT_MALLOC(lb);
   if (SMALL_OBJ(lb) && LIKELY(align_m1 < GC_GRANULE_BYTES)) {
     LOCK();
-    result = GC_generic_malloc_inner_small(lb, kind);
+    result = GC_generic_malloc_inner_small(mctx, lb, kind);
     UNLOCK();
   } else {
     size_t lg;
@@ -294,7 +294,7 @@ GC_generic_malloc_aligned(size_t lb, int kind, unsigned flags, size_t align_m1)
       align_m1 = HBLKSIZE - 1;
     }
     LOCK();
-    result = GC_alloc_large(lb_adjusted, kind, flags, align_m1);
+    result = GC_alloc_large(mctx, lb_adjusted, kind, flags, align_m1);
     if (LIKELY(result != NULL)) {
       if (GC_debugging_started
           || init
@@ -315,18 +315,20 @@ GC_generic_malloc_aligned(size_t lb, int kind, unsigned flags, size_t align_m1)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_generic_malloc(size_t lb, int kind)
 {
-  return GC_generic_malloc_aligned(lb, kind, 0 /* `flags` */,
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  return GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */,
                                    0 /* `align_m1` */);
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_kind_global(size_t lb, int kind)
 {
-  return GC_malloc_kind_aligned_global(lb, kind, 0 /* `align_m1` */);
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
+  return GC_malloc_kind_aligned_global(mctx, lb, kind, 0 /* `align_m1` */);
 }
 
 GC_INNER void *
-GC_malloc_kind_aligned_global(size_t lb, int kind, size_t align_m1)
+GC_malloc_kind_aligned_global(struct mgc_arena *mctx, size_t lb, int kind, size_t align_m1)
 {
   GC_ASSERT(kind < MAXOBJKINDS);
   if (SMALL_OBJ(lb) && LIKELY(align_m1 < HBLKSIZE / 2)) {
@@ -365,7 +367,7 @@ GC_malloc_kind_aligned_global(size_t lb, int kind, size_t align_m1)
    * of the stack.
    */
   return GC_clear_stack(
-      GC_generic_malloc_aligned(lb, kind, 0 /* `flags` */, align_m1));
+      GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */, align_m1));
 }
 
 
@@ -386,6 +388,7 @@ GC_malloc(size_t lb)
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_generic_malloc_uncollectable(size_t lb, int kind)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   void *op;
   size_t lb_orig = lb;
 
@@ -403,8 +406,8 @@ GC_generic_malloc_uncollectable(size_t lb, int kind)
     size_t lg;
 
     if (UNLIKELY(get_have_errors()))
-      GC_print_all_errors();
-    GC_notify_or_invoke_finalizers();
+      GC_print_all_errors(mctx);
+    GC_notify_or_invoke_finalizers(mctx);
     GC_DBG_COLLECT_AT_MALLOC(lb_orig);
     LOCK();
     lg = GC_size_map[lb];
@@ -421,7 +424,7 @@ GC_generic_malloc_uncollectable(size_t lb, int kind)
        */
       GC_non_gc_bytes += GRANULES_TO_BYTES((word)lg);
     } else {
-      op = GC_generic_malloc_inner_small(lb, kind);
+      op = GC_generic_malloc_inner_small(mctx, lb, kind);
       if (NULL == op) {
         GC_oom_func oom_fn = GC_oom_fn;
         UNLOCK();
@@ -432,7 +435,7 @@ GC_generic_malloc_uncollectable(size_t lb, int kind)
     GC_ASSERT(GC_is_marked(op));
     UNLOCK();
   } else {
-    op = GC_generic_malloc_aligned(lb, kind, 0 /* `flags` */,
+    op = GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */,
                                    0 /* `align_m1` */);
     if (op != NULL) {
       hdr *hhdr;
@@ -473,7 +476,7 @@ GC_malloc_atomic_uncollectable(size_t lb)
 
 
 GC_INNER void
-GC_free_internal(void *base, const hdr *hhdr, size_t clear_ofs,
+GC_free_internal(struct mgc_arena *mctx, void *base, const hdr *hhdr, size_t clear_ofs,
                  size_t clear_lb)
 {
   size_t lb = hhdr->hb_sz;           /*< size in bytes */
@@ -525,7 +528,7 @@ GC_free_internal(void *base, const hdr *hhdr, size_t clear_ofs,
       GC_large_allocd_bytes -= HBLKSIZE * OBJ_SZ_TO_BLOCKS(lb);
     }
     GC_ASSERT(ADDR(HBLKPTR(base)) == ADDR(hhdr->hb_block));
-    GC_freehblk(hhdr->hb_block);
+    GC_freehblk(mctx, hhdr->hb_block);
   }
   FREE_PROFILER_HOOK(base);
 }
@@ -533,6 +536,7 @@ GC_free_internal(void *base, const hdr *hhdr, size_t clear_ofs,
 GC_API void GC_CALL
 GC_free(void *p)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   const hdr *hhdr;
 
   if (UNLIKELY(NULL == p)) {
@@ -543,18 +547,19 @@ GC_free(void *p)
   LOCK();
   hhdr = HDR(p);
   GC_ASSERT(GC_base(p) == p);
-  GC_free_internal(p, hhdr, 0 /* `clear_ofs` */, 0 /* `clear_lb` */);
+  GC_free_internal(mctx, p, hhdr, 0 /* `clear_ofs` */, 0 /* `clear_lb` */);
   UNLOCK();
 }
 
 GC_API void GC_CALL
 GC_freezero(void *p, size_t clear_lb)
 {
+  struct mgc_arena *const mctx = GC_ctx; /*< minigc: entry point */
   if (UNLIKELY(NULL == p))
     return;
 
   LOCK();
   GC_ASSERT(GC_base(p) == p);
-  GC_free_internal(p, HDR(p), 0 /* `clear_ofs` */, clear_lb);
+  GC_free_internal(mctx, p, HDR(p), 0 /* `clear_ofs` */, clear_lb);
   UNLOCK();
 }
