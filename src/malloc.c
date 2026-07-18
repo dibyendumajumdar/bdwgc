@@ -312,10 +312,9 @@ GC_generic_malloc_aligned(struct mgc_arena *mctx, size_t lb, int kind, unsigned 
   return result;
 }
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_generic_malloc(size_t lb, int kind)
+GC_INNER void *
+GC_generic_malloc_ctx(struct mgc_arena *mctx, size_t lb, int kind)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   return GC_generic_malloc_aligned(mctx, lb, kind, 0 /* `flags` */,
                                    0 /* `align_m1` */);
 }
@@ -324,12 +323,6 @@ GC_INNER void *
 GC_malloc_kind_global_ctx(struct mgc_arena *mctx, size_t lb, int kind)
 {
   return GC_malloc_kind_aligned_global(mctx, lb, kind, 0 /* `align_m1` */);
-}
-
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_malloc_kind_global(size_t lb, int kind)
-{
-  return GC_malloc_kind_global_ctx(&GC_default_arena, lb, kind);
 }
 
 GC_INNER void *
@@ -383,23 +376,11 @@ GC_malloc_atomic_ctx(struct mgc_arena *mctx, size_t lb)
   return GC_malloc_kind_global_ctx(mctx, lb, PTRFREE);
 }
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_malloc_atomic(size_t lb)
-{
-  return GC_malloc_atomic_ctx(&GC_default_arena, lb);
-}
-
 GC_INNER void *
 GC_malloc_ctx(struct mgc_arena *mctx, size_t lb)
 {
   /* Allocate `lb` bytes of composite (pointer-containing) data. */
   return GC_malloc_kind_global_ctx(mctx, lb, NORMAL);
-}
-
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_malloc(size_t lb)
-{
-  return GC_malloc_ctx(&GC_default_arena, lb);
 }
 
 GC_INNER void *
@@ -472,16 +453,9 @@ GC_generic_malloc_uncollectable_ctx(struct mgc_arena *mctx, size_t lb, int kind)
   return op;
 }
 
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_generic_malloc_uncollectable(size_t lb, int kind)
+GC_INNER void *
+GC_malloc_uncollectable_ctx(struct mgc_arena *mctx, size_t lb)
 {
-  return GC_generic_malloc_uncollectable_ctx(&GC_default_arena, lb, kind);
-}
-
-GC_API GC_ATTR_MALLOC void *GC_CALL
-GC_malloc_uncollectable(size_t lb)
-{
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   /*
    * Allocate `lb` bytes of pointer-containing, traced, but not collectible
    * data.
@@ -573,16 +547,9 @@ GC_free_ctx(struct mgc_arena *mctx, void *p)
   UNLOCK();
 }
 
-GC_API void GC_CALL
-GC_free(void *p)
+GC_INNER void
+GC_freezero_ctx(struct mgc_arena *mctx, void *p, size_t clear_lb)
 {
-  GC_free_ctx(&GC_default_arena, p);
-}
-
-GC_API void GC_CALL
-GC_freezero(void *p, size_t clear_lb)
-{
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if (UNLIKELY(NULL == p))
     return;
 

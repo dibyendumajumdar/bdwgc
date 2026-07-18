@@ -879,41 +879,28 @@ dyld_image_add_del(struct mgc_arena *mctx, const struct GC_MACH_HEADER *phdr, in
 
 }
 
-STATIC void
-GC_dyld_image_add(const struct GC_MACH_HEADER *phdr, intptr_t slide)
-{
-  if (!GC_no_dls)
-    dyld_image_add_del(mctx, phdr, slide, GC_has_static_roots, TRUE);
-}
-
-STATIC void
-GC_dyld_image_remove(const struct GC_MACH_HEADER *phdr, intptr_t slide)
-{
-  dyld_image_add_del(mctx, phdr, slide, 0 /* `callback` */, FALSE);
-}
-
+/*
+ * minigc: the upstream push model (dyld add/remove-image callbacks) is
+ * incompatible with a library that owns no arena.  Instead we walk the
+ * loaded images each time roots are pushed (pull model), exactly like
+ * the `dl_iterate_phdr` path on Linux.  `GC_add_roots_inner` ignores
+ * re-registration of known segments, and images unloaded since the
+ * last collection simply stop being registered after the next
+ * `GC_cond_register_dynamic_libraries` cycle.
+ */
 GC_INNER void
 GC_register_dynamic_libraries(struct mgc_arena *mctx)
 {
-  /*
-   * Currently does nothing.  The callbacks are setup by `GC_init_dyld()`.
-   * The `dyld` library takes it from there.
-   */
+  unsigned long i, count = _dyld_image_count();
+
+  if (GC_no_dls)
+    return;
+  for (i = 0; i < count; i++) {
+    dyld_image_add_del(
+        mctx, (const struct GC_MACH_HEADER *)_dyld_get_image_header(i),
+        _dyld_get_image_vmaddr_slide(i), GC_has_static_roots, TRUE);
+  }
 }
-
-/*
- * The `_dyld_*` functions have an internal lock, so none of them can
- * be called while the world is stopped without the risk of a deadlock.
- * Because of this we must setup callbacks before we ever stop the world.
- * This should be called before any thread is created and without the
- * allocator lock held.
- */
-
-/*
- * `_dyld_bind_fully_image_containing_address` is deprecated, so use
- * `dlopen(NULL, RTLD_NOW)` instead; define `USE_DYLD_TO_BIND` macro
- * to override this, if needed.
- */
 
 GC_INNER void
 GC_init_dyld(struct mgc_arena *mctx)
@@ -940,16 +927,8 @@ GC_init_dyld(struct mgc_arena *mctx)
    * linked in the future.
    */
 
-  /*
-   * `struct mach_header_64` has the same fields as `struct mach_header`
-   * except for the reserved one at the end, so these casts are OK.
-   */
-  _dyld_register_func_for_add_image(
-      (void (*)(const struct mach_header *, intptr_t))GC_dyld_image_add);
-  _dyld_register_func_for_remove_image(
-      (void (*)(const struct mach_header *, intptr_t))GC_dyld_image_remove);
-
-  /* Set this early to avoid reentrancy issues. */
+  /* minigc: no dyld callbacks; images are walked at root-push time
+     by GC_register_dynamic_libraries(). */
   initialized = TRUE;
 
 #    ifndef NO_DYLD_BIND_FULLY_IMAGE

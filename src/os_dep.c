@@ -567,12 +567,6 @@ GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *sb)
   sb->mem_base = trunc_sp + size;
   return GC_SUCCESS;
 }
-
-GC_API int GC_CALL
-GC_get_stack_base(struct GC_stack_base *sb)
-{
-  return GC_get_stack_base_ctx(&GC_default_arena, sb);
-}
 #  else /* CYGWIN */
 GC_INNER int
 GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *sb)
@@ -590,12 +584,6 @@ GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *sb)
   sb->mem_base = _tlsbase;
 #    endif
   return GC_SUCCESS;
-}
-
-GC_API int GC_CALL
-GC_get_stack_base(struct GC_stack_base *sb)
-{
-  return GC_get_stack_base_ctx(&GC_default_arena, sb);
 }
 #  endif /* CYGWIN */
 #  define HAVE_GET_STACK_BASE
@@ -657,12 +645,6 @@ GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *sb)
   sb->mem_base = (ptr_t)stack_addr + thread_stack_get_size(self);
 #  endif
   return GC_SUCCESS;
-}
-
-GC_API int GC_CALL
-GC_get_stack_base(struct GC_stack_base *sb)
-{
-  return GC_get_stack_base_ctx(&GC_default_arena, sb);
 }
 #  define HAVE_GET_STACK_BASE
 #endif /* EMBOX */
@@ -1043,12 +1025,6 @@ GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *b)
   UNLOCK();
   return GC_SUCCESS;
 }
-
-GC_API int GC_CALL
-GC_get_stack_base(struct GC_stack_base *b)
-{
-  return GC_get_stack_base_ctx(&GC_default_arena, b);
-}
 #  else /* !NEED_FIND_LIMIT */
 GC_INNER int
 GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *b)
@@ -1060,12 +1036,6 @@ GC_get_stack_base_ctx(struct mgc_arena *mctx, struct GC_stack_base *b)
   UNUSED_ARG(b);
   return GC_UNIMPLEMENTED;
 #    endif
-}
-
-GC_API int GC_CALL
-GC_get_stack_base(struct GC_stack_base *b)
-{
-  return GC_get_stack_base_ctx(&GC_default_arena, b);
 }
 #  endif
 

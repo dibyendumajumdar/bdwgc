@@ -1609,13 +1609,8 @@ struct _GC_arrays {
   ptr_t _high_water;
 #endif
 
-#if CPP_PTRSZ > CPP_WORDSZ || defined(CPPCHECK)
-#  define GC_noop_sink_ptr GC_arrays._noop_sink_ptr
-  volatile ptr_t _noop_sink_ptr;
-#endif
-
-#define GC_noop_sink GC_arrays._noop_sink
-  volatile word _noop_sink;
+/* minigc: the noop sinks are anti-optimization devices, not collector
+   state; they are process-wide globals in mark.c. */
 
   /* Saved number of disappearing links for stats printing. */
 #  define GC_old_dl_entries GC_arrays._old_dl_entries
@@ -2891,7 +2886,7 @@ GC_INNER void GC_reset_obj_kinds(struct mgc_arena *mctx);
  * Try reading memory addressed by the given pointer.  If not accessible,
  * then a `SIGSEGV` or `SIGBUS` should occur.
  */
-#define CHECK_MEMORY_READ(p) GC_noop1_ctx(mctx, *(volatile unsigned char *)(p))
+#define CHECK_MEMORY_READ(p) GC_noop1(*(volatile unsigned char *)(p))
 
 /*
  * Try dummy writing to memory addressed by the given pointer.
@@ -3177,7 +3172,6 @@ EXTERN_C_END
 
 /* minigc: threaded cores of the public API (wrappers bind the
    default arena). */
-GC_INNER void GC_noop1_ctx(struct mgc_arena *mctx, GC_word x);
 GC_INNER void GC_set_mark_bit_ctx(struct mgc_arena *mctx, const void *p);
 GC_INNER void GC_clear_mark_bit_ctx(struct mgc_arena *mctx, const void *p);
 GC_INNER int GC_is_marked_ctx(struct mgc_arena *mctx, const void *p);
@@ -3228,6 +3222,106 @@ GC_INNER void GC_set_max_heap_size_ctx(struct mgc_arena *mctx, GC_word n);
 
 GC_INNER void * GC_malloc_kind_global_ctx(struct mgc_arena *mctx, size_t lb, int kind);
 GC_INNER struct GC_ms_entry * GC_ms_push_all_ctx(struct mgc_arena *mctx, void *bottom, void *top, struct GC_ms_entry *mark_stack_top, struct GC_ms_entry *mark_stack_limit);
+
+GC_INNER void GC_start_performance_measurement_ctx(struct mgc_arena *mctx);
+GC_INNER unsigned long GC_get_full_gc_total_time_ctx(struct mgc_arena *mctx);
+GC_INNER unsigned long GC_get_full_gc_total_ns_frac_ctx(struct mgc_arena *mctx);
+GC_INNER unsigned long GC_get_stopped_mark_total_time_ctx(struct mgc_arena *mctx);
+GC_INNER unsigned long GC_get_avg_stopped_mark_time_ns_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_disable_automatic_collection_ctx(struct mgc_arena *mctx, int value);
+GC_INNER int GC_get_disable_automatic_collection_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_time_limit_tv_ctx(struct mgc_arena *mctx, struct GC_timeval_s tv);
+GC_INNER struct GC_timeval_s GC_get_time_limit_tv_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_min_bytes_allocd_ctx(struct mgc_arena *mctx, size_t value);
+GC_INNER size_t GC_get_min_bytes_allocd_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_rate_ctx(struct mgc_arena *mctx, int value);
+GC_INNER int GC_get_rate_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_max_prior_attempts_ctx(struct mgc_arena *mctx, int value);
+GC_INNER int GC_get_max_prior_attempts_ctx(struct mgc_arena *mctx);
+GC_INNER int GC_collect_a_little_ctx(struct mgc_arena *mctx);
+GC_INNER int GC_try_to_collect_ctx(struct mgc_arena *mctx, GC_stop_func stop_func);
+GC_INNER void GC_gcollect_and_unmap_ctx(struct mgc_arena *mctx);
+GC_INNER int GC_expand_hp_ctx(struct mgc_arena *mctx, size_t bytes);
+GC_INNER void GC_set_allocd_bytes_per_finalizer_ctx(struct mgc_arena *mctx, GC_word value);
+GC_INNER GC_word GC_get_allocd_bytes_per_finalizer_ctx(struct mgc_arena *mctx);
+GC_INNER int GC_register_disappearing_link_ctx(struct mgc_arena *mctx, void **link);
+GC_INNER int GC_unregister_disappearing_link_ctx(struct mgc_arena *mctx, void **link);
+GC_INNER int GC_toggleref_add_ctx(struct mgc_arena *mctx, void *obj, int is_strong_ref);
+GC_INNER int GC_register_long_link_ctx(struct mgc_arena *mctx, void **link, const void *obj);
+GC_INNER int GC_unregister_long_link_ctx(struct mgc_arena *mctx, void **link);
+GC_INNER int GC_move_disappearing_link_ctx(struct mgc_arena *mctx, void **link, void **new_link);
+GC_INNER int GC_move_long_link_ctx(struct mgc_arena *mctx, void **link, void **new_link);
+GC_INNER void GC_register_finalizer_ctx(struct mgc_arena *mctx, void *obj, GC_finalization_proc fn, void *cd, GC_finalization_proc *ofn, void **ocd);
+GC_INNER void GC_register_finalizer_ignore_self_ctx(struct mgc_arena *mctx, void *obj, GC_finalization_proc fn, void *cd, GC_finalization_proc *ofn, void **ocd);
+GC_INNER void GC_register_finalizer_no_order_ctx(struct mgc_arena *mctx, void *obj, GC_finalization_proc fn, void *cd, GC_finalization_proc *ofn, void **ocd);
+GC_INNER void GC_register_finalizer_unreachable_ctx(struct mgc_arena *mctx, void *obj, GC_finalization_proc fn, void *cd, GC_finalization_proc *ofn, void **ocd);
+GC_INNER void GC_finalize_all_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_interrupt_finalizers_ctx(struct mgc_arena *mctx, unsigned value);
+GC_INNER unsigned GC_get_interrupt_finalizers_ctx(struct mgc_arena *mctx);
+GC_INNER void * GC_generic_malloc_ctx(struct mgc_arena *mctx, size_t lb, int kind);
+GC_INNER void * GC_malloc_uncollectable_ctx(struct mgc_arena *mctx, size_t lb);
+GC_INNER void GC_freezero_ctx(struct mgc_arena *mctx, void *p, size_t clear_lb);
+GC_INNER int GC_get_kind_and_size_ctx(struct mgc_arena *mctx, const void *p, size_t *psize);
+GC_INNER void * GC_reallocf_ctx(struct mgc_arena *mctx, void *p, size_t lb);
+GC_INNER void * GC_generic_malloc_ignore_off_page_ctx(struct mgc_arena *mctx, size_t lb, int kind);
+GC_INNER void * GC_malloc_ignore_off_page_ctx(struct mgc_arena *mctx, size_t lb);
+GC_INNER void * GC_malloc_atomic_ignore_off_page_ctx(struct mgc_arena *mctx, size_t lb);
+GC_INNER void GC_incr_bytes_allocd_ctx(struct mgc_arena *mctx, size_t n);
+GC_INNER void GC_incr_bytes_freed_ctx(struct mgc_arena *mctx, size_t n);
+GC_INNER size_t GC_get_expl_freed_bytes_since_gc_ctx(struct mgc_arena *mctx);
+GC_INNER void * GC_malloc_many_ctx(struct mgc_arena *mctx, size_t lb);
+GC_INNER int GC_posix_memalign_ctx(struct mgc_arena *mctx, void **memptr, size_t align, size_t lb);
+GC_INNER void * GC_valloc_ctx(struct mgc_arena *mctx, size_t lb);
+GC_INNER void * GC_pvalloc_ctx(struct mgc_arena *mctx, size_t lb);
+GC_INNER char * GC_strdup_ctx(struct mgc_arena *mctx, const char *s);
+GC_INNER char * GC_strndup_ctx(struct mgc_arena *mctx, const char *str, size_t size);
+GC_INNER void * GC_malloc_stubborn_ctx(struct mgc_arena *mctx, size_t lb);
+GC_INNER void GC_push_obj_descr_ctx(struct mgc_arena *mctx, void *obj, GC_word descr);
+GC_INNER void GC_push_conditional_ctx(struct mgc_arena *mctx, void *bottom, void *top, int all);
+GC_INNER void GC_add_roots_ctx(struct mgc_arena *mctx, void *b, void *e);
+GC_INNER void GC_clear_roots_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_clear_exclusion_table_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_exclude_static_roots_ctx(struct mgc_arena *mctx, void *b, void *e);
+GC_INNER void GC_custom_push_regs_and_stack_ctx(struct mgc_arena *mctx, GC_custom_push_proc fn, void *client_data, const struct GC_stack_base *sb, void *cold_gc_frame);
+GC_INNER size_t GC_get_obtained_from_os_bytes_ctx(struct mgc_arena *mctx);
+GC_INNER size_t GC_get_bytes_since_gc_ctx(struct mgc_arena *mctx);
+GC_INNER size_t GC_get_total_bytes_ctx(struct mgc_arena *mctx);
+GC_INNER size_t GC_get_size_map_at_ctx(struct mgc_arena *mctx, int i);
+GC_INNER void GC_get_heap_usage_safe_ctx(struct mgc_arena *mctx, GC_word *p_heap_size, GC_word *p_free_bytes, GC_word *p_unmapped_bytes, GC_word *p_bytes_since_gc, GC_word *p_total_bytes);
+GC_INNER size_t GC_get_prof_stats_ctx(struct mgc_arena *mctx, struct GC_prof_stats_s *pstats, size_t stats_sz);
+GC_INNER int GC_is_init_called_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_enable_incremental_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_deinit_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_finish_and_disable_ctx(struct mgc_arena *mctx);
+GC_INNER int GC_is_disabled_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_enable_ctx(struct mgc_arena *mctx);
+GC_INNER void ** GC_new_free_list_ctx(struct mgc_arena *mctx);
+GC_INNER unsigned GC_new_kind_ctx(struct mgc_arena *mctx, void **fl, GC_word descr, int adjust, int clear);
+GC_INNER unsigned GC_new_proc_ctx(struct mgc_arena *mctx, GC_mark_proc proc);
+GC_INNER void * GC_call_with_stack_base_ctx(struct mgc_arena *mctx, GC_stack_base_func fn, void *arg);
+GC_INNER void * GC_call_with_gc_active_ctx(struct mgc_arena *mctx, GC_fn_type fn, void *client_data);
+GC_INNER GC_word GC_get_memory_use_ctx(struct mgc_arena *mctx);
+GC_INNER GC_word GC_get_gc_no_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_all_interior_pointers_ctx(struct mgc_arena *mctx, int value);
+GC_INNER int GC_get_finalize_on_demand_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_java_finalization_ctx(struct mgc_arena *mctx, int value);
+GC_INNER int GC_get_java_finalization_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_dont_expand_ctx(struct mgc_arena *mctx, int value);
+GC_INNER int GC_get_dont_expand_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_non_gc_bytes_ctx(struct mgc_arena *mctx, GC_word value);
+GC_INNER GC_word GC_get_non_gc_bytes_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_free_space_divisor_ctx(struct mgc_arena *mctx, GC_word value);
+GC_INNER GC_word GC_get_free_space_divisor_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_max_retries_ctx(struct mgc_arena *mctx, GC_word value);
+GC_INNER GC_word GC_get_max_retries_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_set_full_freq_ctx(struct mgc_arena *mctx, int value);
+GC_INNER int GC_get_full_freq_ctx(struct mgc_arena *mctx);
+GC_INNER unsigned long GC_get_time_limit_ctx(struct mgc_arena *mctx);
+GC_INNER void GC_register_displacement_ctx(struct mgc_arena *mctx, size_t offset);
+GC_INNER void * GC_is_visible_ctx(struct mgc_arena *mctx, void *p);
+GC_INNER void * GC_pre_incr_ctx(struct mgc_arena *mctx, void **p, ptrdiff_t how_much);
+GC_INNER void * GC_post_incr_ctx(struct mgc_arena *mctx, void **p, ptrdiff_t how_much);
+GC_INNER void GC_enumerate_reachable_objects_inner_ctx(struct mgc_arena *mctx, GC_reachable_object_proc proc, void *client_data);
 
 #include "gc_arena.h" /*< minigc: arena state redirection */
 

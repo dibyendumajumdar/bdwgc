@@ -87,9 +87,8 @@ struct mgc_arena {
   size_t cap_os_regions;
 };
 
-/* The arena behind the legacy parameterless GC_* API (and behind
-   OS-initiated callbacks that cannot carry a context). */
-extern struct mgc_arena GC_default_arena;
+/* minigc owns no arena: callers create arenas (mgc_arena_create or a
+   caller-defined static struct) and pass them to every function. */
 
 /* One-time per-arena initialization of the values above (mirrors the
    deleted static initializers). */

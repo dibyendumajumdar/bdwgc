@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gc/gc.h" /* only for GC_register_finalizer_no_order */
 #include "gc_ondemand.h"
 
 #define CHECK(cond, msg)                            \
@@ -34,6 +33,20 @@ on_finalize(void *obj, void *cd)
   (void)obj;
   (void)cd;
   finalized++;
+}
+
+/* Register a finalizer on garbage in a separate frame so no live
+   reference (stack slot or callee-saved register) survives the call. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void
+register_doomed(void)
+{
+  void *doomed = mgc_alloc(128);
+
+  mgc_register_finalizer(doomed, on_finalize, NULL);
+  doomed = NULL;
 }
 
 /* Allocate garbage in a separate frame so no live references remain. */
@@ -80,12 +93,8 @@ main(void)
   }
 
   /* --- 4a. register a finalizer on garbage; must not run yet --- */
-  {
-    void *doomed = mgc_alloc(128);
-
-    GC_register_finalizer_no_order(doomed, on_finalize, NULL, NULL, NULL);
-    doomed = NULL;
-  }
+  register_doomed();
+  make_garbage(1); /* perturb stack and registers */
   CHECK(finalized == 0, "finalizer must not run before collection");
 
   /* --- 2. explicit collection reclaims garbage --- */
@@ -101,7 +110,12 @@ main(void)
      scanning may retain a little via stale stack/register words. */
   CHECK(after >= mgc_heap_size() / 2, "most of the heap must be free now");
 
-  /* --- 4b. finalizer ran during mgc_collect --- */
+  /* --- 4b. finalizer runs from mgc_collect.  A stale copy of the
+     pointer may survive in dead stack frames below main (conservative
+     scanning), postponing reclamation by one cycle, so allow a second
+     collection — upstream bdwgc tests do the same. --- */
+  if (finalized == 0)
+    (void)mgc_collect();
   CHECK(finalized == 1, "finalizer must run during mgc_collect");
 
   /* --- 3. live data survived --- */

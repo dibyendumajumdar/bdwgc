@@ -83,10 +83,9 @@ add_roots_to_index(struct mgc_arena *mctx, struct roots *p)
 }
 #endif /* !ANY_MSWIN */
 
-GC_API void GC_CALL
-GC_add_roots(void *b, void *e)
+GC_INNER void
+GC_add_roots_ctx(struct mgc_arena *mctx, void *b, void *e)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if (UNLIKELY(!GC_is_initialized))
     GC_init_ctx(mctx);
   LOCK();
@@ -201,10 +200,9 @@ GC_add_roots_inner(struct mgc_arena *mctx, ptr_t b, ptr_t e, GC_bool tmp)
   n_root_sets++;
 }
 
-GC_API void GC_CALL
-GC_clear_roots(void)
+GC_INNER void
+GC_clear_roots_ctx(struct mgc_arena *mctx)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if (UNLIKELY(!GC_is_initialized))
     GC_init_ctx(mctx);
   LOCK();
@@ -290,12 +288,6 @@ GC_remove_roots_ctx(struct mgc_arena *mctx, void *b, void *e)
   UNLOCK();
 }
 
-GC_API void GC_CALL
-GC_remove_roots(void *b, void *e)
-{
-  GC_remove_roots_ctx(&GC_default_arena, b, e);
-}
-
 STATIC void
 GC_remove_roots_inner(struct mgc_arena *mctx, ptr_t b, ptr_t e)
 {
@@ -334,10 +326,9 @@ GC_approx_sp(struct mgc_arena *mctx)
   return (/* no volatile */ ptr_t)sp;
 }
 
-GC_API void GC_CALL
-GC_clear_exclusion_table(void)
+GC_INNER void
+GC_clear_exclusion_table_ctx(struct mgc_arena *mctx)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
 #ifdef DEBUG_ADD_DEL_ROOTS
   GC_log_printf("Clear static root exclusions (%u elements)\n",
                 (unsigned)GC_excl_table_entries);
@@ -421,10 +412,9 @@ GC_exclude_static_roots_inner(struct mgc_arena *mctx, ptr_t start, ptr_t finish)
   ++GC_excl_table_entries;
 }
 
-GC_API void GC_CALL
-GC_exclude_static_roots(void *b, void *e)
+GC_INNER void
+GC_exclude_static_roots_ctx(struct mgc_arena *mctx, void *b, void *e)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   if (b == e) {
     /* Nothing to exclude. */
     return;
@@ -504,10 +494,10 @@ GC_push_all_stack_partially_eager(struct mgc_arena *mctx, ptr_t bottom, ptr_t to
     }
     GC_ASSERT(ADDR_GE(cold_gc_frame, bottom) && ADDR_GE(top, cold_gc_frame));
 #      ifdef STACK_GROWS_UP
-    GC_push_all(bottom, cold_gc_frame + sizeof(ptr_t));
+    GC_push_all_ctx(mctx, bottom, cold_gc_frame + sizeof(ptr_t));
     GC_push_all_eager_ctx(mctx, cold_gc_frame, top);
 #      else
-    GC_push_all(cold_gc_frame - sizeof(ptr_t), top);
+    GC_push_all_ctx(mctx, cold_gc_frame - sizeof(ptr_t), top);
     GC_push_all_eager_ctx(mctx, bottom, cold_gc_frame);
 #      endif
   } else
@@ -614,12 +604,9 @@ GC_push_regs_and_stack(struct mgc_arena *mctx, ptr_t cold_gc_frame)
 
 #endif /* !STACK_NOT_SCANNED */
 
-GC_API void GC_CALL
-GC_custom_push_regs_and_stack(GC_custom_push_proc fn, void *client_data,
-                              const struct GC_stack_base *sb,
-                              void *cold_gc_frame)
+GC_INNER void
+GC_custom_push_regs_and_stack_ctx(struct mgc_arena *mctx, GC_custom_push_proc fn, void *client_data, const struct GC_stack_base *sb, void *cold_gc_frame)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
 #ifndef STACK_NOT_SCANNED
   struct custom_push_data data;
 

@@ -92,12 +92,6 @@ GC_same_obj_ctx(struct mgc_arena *mctx, void *p, void *q)
   return p;
 }
 
-GC_API void *GC_CALL
-GC_same_obj(void *p, void *q)
-{
-  return GC_same_obj_ctx(&GC_default_arena, p, q);
-}
-
 STATIC void GC_CALLBACK
 GC_default_is_valid_displacement_print_proc(void *p)
 {
@@ -145,12 +139,6 @@ GC_is_valid_displacement_ctx(struct mgc_arena *mctx, void *p)
   return p;
 }
 
-GC_API void *GC_CALL
-GC_is_valid_displacement(void *p)
-{
-  return GC_is_valid_displacement_ctx(&GC_default_arena, p);
-}
-
 STATIC void GC_CALLBACK
 GC_default_is_visible_print_proc(void *p)
 {
@@ -187,10 +175,9 @@ GC_is_static_root(struct mgc_arena *mctx, ptr_t p)
   return FALSE;
 }
 
-GC_API void *GC_CALL
-GC_is_visible(void *p)
+GC_INNER void *
+GC_is_visible_ctx(struct mgc_arena *mctx, void *p)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   const hdr *hhdr;
 
   if (UNLIKELY(!GC_is_initialized))
@@ -274,10 +261,9 @@ fail:
   return p;
 }
 
-GC_API void *GC_CALL
-GC_pre_incr(void **p, ptrdiff_t how_much)
+GC_INNER void *
+GC_pre_incr_ctx(struct mgc_arena *mctx, void **p, ptrdiff_t how_much)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   void *initial = *p;
   void *result = GC_same_obj_ctx(mctx, (ptr_t)initial + how_much, initial);
 
@@ -288,10 +274,9 @@ GC_pre_incr(void **p, ptrdiff_t how_much)
   return result; /*< updated pointer */
 }
 
-GC_API void *GC_CALL
-GC_post_incr(void **p, ptrdiff_t how_much)
+GC_INNER void *
+GC_post_incr_ctx(struct mgc_arena *mctx, void **p, ptrdiff_t how_much)
 {
-  struct mgc_arena *const mctx = &GC_default_arena; /*< legacy GC_* API */
   void *initial = *p;
   void *result = GC_same_obj_ctx(mctx, (ptr_t)initial + how_much, initial);
 
