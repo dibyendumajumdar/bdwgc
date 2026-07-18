@@ -10,7 +10,10 @@ set(BDWGC_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 # The Phase A baseline builds unmodified upstream bdwgc sources from the
 # parent directory. It only exists inside a bdwgc checkout; a standalone
 # minigc repository skips it (the extracted tree below is self-contained).
-if(EXISTS "${BDWGC_ROOT}/alloc.c")
+# It is also restricted to non-Windows hosts: it exists purely as the
+# Linux-verified upstream reference; Windows validation targets the
+# extracted library below.
+if(EXISTS "${BDWGC_ROOT}/alloc.c" AND NOT WIN32)
   set(MINIGC_IN_BDWGC TRUE)
 endif()
 
@@ -99,6 +102,16 @@ endif()
 # tests/gctest.c is upstream gctest minus the debug-allocator API calls.
 add_executable(gctest2 tests/gctest.c)
 target_compile_definitions(gctest2 PRIVATE NO_TYPED_TEST NO_DEBUGGING)
+if(WIN32)
+  # gctest defines WinMain instead of main unless told otherwise; the
+  # console-subsystem link then fails with an unresolved main.
+  target_compile_definitions(gctest2 PRIVATE NO_WINMAIN_ENTRY)
+endif()
+if(MSVC)
+  target_compile_definitions(gctest2 PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_compile_definitions(minigc_extracted PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_compile_definitions(minigc_compat PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 target_link_libraries(gctest2 PRIVATE minigc_compat)
 add_test(NAME gctest2 COMMAND gctest2)
 

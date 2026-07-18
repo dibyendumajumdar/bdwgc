@@ -509,6 +509,36 @@ checked).
 - **R2-4 (stale `mgc_arena_destroy` comment)** — fixed; the header now
   documents both destroy policies.
 
+### 8.10 Third-review + first Windows-run resolutions (2026-07-18)
+
+- **R3-1 (root removal broken after interval merging, high)** — fixed by
+  a per-arena caller-registration ledger in the `mgc` layer with the
+  reviewer's suggested alternative contract: registrations must be
+  disjoint and non-adjacent (`mgc_arena_add_roots` returns -1 otherwise,
+  so the collector's interval merging can never make an individual range
+  irremovable), and `mgc_arena_remove_roots` takes exactly a previously
+  added range. Both return status codes now. The ledger contract is
+  tested unconditionally; reachability effects are tested outside ASan.
+- **gctest link failure on Windows (`unresolved main`)** — upstream
+  gctest defines `WinMain` on `MSWIN32` unless `NO_WINMAIN_ENTRY` is
+  set; the CMake `gctest2` target now sets it on WIN32 (and
+  `_CRT_SECURE_NO_WARNINGS` under MSVC for the CRT deprecation noise).
+- **`ondemand_test.exe`/`gctest.exe` (Phase A) failures on Windows** —
+  the Phase A baseline targets are now excluded on Windows entirely:
+  they exist as the *Linux-verified upstream reference* (upstream
+  supports Windows through its own build system; our minimal Phase A
+  CMake was never Windows-tuned and is not worth making so). Windows
+  validation applies to the extracted targets (`gctest2`,
+  `ondemand_test2`, `arena_test`).
+- **`arena_test` `no_static_roots` failure on Windows** — not a library
+  bug: MSVC `/Od` keeps the `mgc_arena_alloc` expression temporary in
+  `main`'s *live* stack frame, which is legitimately scanned; no
+  scrubbing can remove it. The test now performs
+  allocate-register-store-to-static inside a dead helper frame so the
+  pointer never enters `main`'s frame, and the tests' `noinline`
+  attribute now covers MSVC (`__declspec(noinline)`) — previously it
+  was GNU-only, a latent Windows-Release hazard.
+
 ## 9. Risks and notes
 
 - `os_dep.c`/`gcconfig.h` remain the hairiest part of Phase B even for

@@ -159,6 +159,7 @@ mgc_arena_destroy(mgc_arena *arena)
 #endif
   }
   free(a->os_regions);
+  free(a->caller_roots);
   free(a);
 }
 
@@ -203,20 +204,62 @@ mgc_arena_free_bytes(mgc_arena *a)
   return GC_get_free_bytes_ctx(mctx);
 }
 
-void
+/*
+ * Caller root ranges are tracked in a per-arena ledger.  Registrations
+ * must not overlap or touch each other: the collector merges adjacent
+ * intervals internally (notably on Windows), after which an individual
+ * range could no longer be removed.  Keeping registrations disjoint
+ * makes add/remove exact inverses.
+ */
+int
 mgc_arena_add_roots(mgc_arena *a, void *lo, void *hi)
 {
   struct mgc_arena *const mctx = (struct mgc_arena *)a;
+  size_t i;
 
+  if (NULL == lo || ADDR_GE((ptr_t)lo, (ptr_t)hi))
+    return -1;
+  for (i = 0; i < mctx->n_caller_roots; i++) {
+    /* reject overlapping or adjacent ranges */
+    if (ADDR_GE(mctx->caller_roots[i].base + mctx->caller_roots[i].bytes,
+                (ptr_t)lo)
+        && ADDR_GE((ptr_t)hi, mctx->caller_roots[i].base))
+      return -1;
+  }
+  if (mctx->n_caller_roots == mctx->cap_caller_roots) {
+    size_t ncap = mctx->cap_caller_roots ? mctx->cap_caller_roots * 2 : 8;
+    struct mgc_os_region *nr
+        = realloc(mctx->caller_roots, ncap * sizeof(struct mgc_os_region));
+
+    if (NULL == nr)
+      return -1;
+    mctx->caller_roots = nr;
+    mctx->cap_caller_roots = ncap;
+  }
+  mctx->caller_roots[mctx->n_caller_roots].base = (ptr_t)lo;
+  mctx->caller_roots[mctx->n_caller_roots].bytes
+      = (size_t)((ptr_t)hi - (ptr_t)lo);
+  mctx->n_caller_roots++;
   GC_add_roots_ctx(mctx, lo, hi);
+  return 0;
 }
 
-void
+int
 mgc_arena_remove_roots(mgc_arena *a, void *lo, void *hi)
 {
   struct mgc_arena *const mctx = (struct mgc_arena *)a;
+  size_t i;
 
-  GC_remove_roots_ctx(mctx, lo, hi);
+  for (i = 0; i < mctx->n_caller_roots; i++) {
+    if (mctx->caller_roots[i].base == (ptr_t)lo
+        && mctx->caller_roots[i].bytes == (size_t)((ptr_t)hi - (ptr_t)lo)) {
+      mctx->caller_roots[i] = mctx->caller_roots[mctx->n_caller_roots - 1];
+      mctx->n_caller_roots--;
+      GC_remove_roots_ctx(mctx, lo, hi);
+      return 0;
+    }
+  }
+  return -1; /*< not a previously added range */
 }
 
 size_t

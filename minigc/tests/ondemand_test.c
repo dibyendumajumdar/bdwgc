@@ -11,6 +11,14 @@
 
 #include "gc_ondemand.h"
 
+#if defined(_MSC_VER)
+#  define NOINLINE __declspec(noinline)
+#elif defined(__GNUC__)
+#  define NOINLINE __attribute__((noinline))
+#else
+#  define NOINLINE /* empty */
+#endif
+
 #define CHECK(cond, msg)                            \
   do {                                              \
     if (!(cond)) {                                  \
@@ -37,10 +45,7 @@ on_finalize(void *obj, void *cd)
 
 /* Register a finalizer on garbage in a separate frame so no live
    reference (stack slot or callee-saved register) survives the call. */
-#if defined(__GNUC__)
-__attribute__((noinline))
-#endif
-static void
+static NOINLINE void
 register_doomed(void)
 {
   void *doomed = mgc_alloc(128);
@@ -50,10 +55,7 @@ register_doomed(void)
 }
 
 /* Allocate garbage in a separate frame so no live references remain. */
-#if defined(__GNUC__)
-__attribute__((noinline))
-#endif
-static void
+static NOINLINE void
 make_garbage(size_t n)
 {
   volatile size_t sink = 0;
