@@ -152,3 +152,170 @@ platform and lifecycle work as complete. The highest-value next steps are to
 make convenience initialization safe, settle and implement the arena teardown
 contract, validate object ownership at arena API boundaries, and turn the
 Windows compiler failure into a reproducible CI build.
+
+---
+
+# Second review after fixes
+
+Date: 2026-07-18
+
+## Scope
+
+This follow-up review examined the fixes committed in response to the original
+review, the response recorded in section 8.8 of `docs/minigc-design.md`, and the
+new tests. It remains an assessment of minigc on its own merits, without an
+upstream comparison. The Windows sources were also syntax-checked directly
+with MSVC 19.40 using the extracted library's normal definitions and includes.
+
+## Summary
+
+Most original findings have been addressed successfully. Convenience
+initialization is idempotent, arena destruction has a configurable finalizer
+policy, non-null foreign and interior finalizer targets are rejected, arena
+creation accepts root and destruction options, and cross-arena non-tracing now
+has direct test coverage.
+
+Four issues remain. Windows still fails to compile, and the new finalizer
+validation accidentally accepts a null object. The `no_static_roots` option
+also promises explicit root registration that the public arena API does not
+provide. Finally, the public destruction comment was not updated for the new
+finalizer policy.
+
+## Status of original findings
+
+### F1: repeated `mgc_init()` leaks — resolved
+
+`mgc_init()` now leaves an existing convenience arena unchanged. The header
+documents this behavior and `ondemand_test` verifies that a second call
+preserves the heap.
+
+### F2: destroy finalizer policy missing — resolved, with stale documentation
+
+`mgc_arena_options.run_finalizers_on_destroy` now selects whether outstanding
+finalizers run before the arena's regions are released. `arena_test` covers
+both policies. The short comment on `mgc_arena_destroy`, however, still says
+that no finalizers run; see second-review finding 4.
+
+### F3: finalizer ownership is unchecked — mostly resolved
+
+`mgc_arena_register_finalizer` now checks the allocation base against the
+selected arena and returns a status. Tests cover a foreign-arena object, an
+interior pointer, and a non-GC address. Null is still accepted because both the
+object and `GC_base_ctx` result are null; see second-review finding 2.
+
+### F4: design and arena API have diverged — mostly resolved
+
+`mgc_arena_create(const mgc_arena_options *)` now exists, and the design
+describes its root and destruction defaults. The public API does not provide
+the explicit root registration promised by `no_static_roots`; see
+second-review finding 3.
+
+### F5: Windows compile failure — not resolved
+
+The platform-only audit repaired several legitimate issues, but missed another
+arena-parameter mismatch in `misc.c`. A direct MSVC syntax check reproduces the
+failure; see second-review finding 1.
+
+## Second-review findings
+
+### 1. High: Windows still fails to compile
+
+MSVC 19.40 reports:
+
+```text
+src\misc.c(1511): error C2065: 'mctx': undeclared identifier
+```
+
+`GC_default_on_abort` is a process-wide callback with the signature
+`GC_default_on_abort(const char *msg)`, so its body has no arena parameter. It
+calls `GC_win32_MessageBoxA(mctx, ...)`, but `mctx` is undefined. The helper
+itself does not use its arena argument.
+
+Recommended resolution: make `GC_win32_MessageBoxA` process-wide again and
+remove the argument at its call site, or provide an arena through a legitimate
+callback context if the helper is expected to become arena-dependent. Repeat a
+full MSVC build after the fix rather than relying only on the source audit.
+
+The design response's statement that the audit reports zero issues is therefore
+too strong: the audit may be internally clean, but it did not establish Windows
+compilation closure.
+
+### 2. High: null passes the finalizer validity check
+
+Registration currently rejects an object only when:
+
+```c
+GC_base_ctx(mctx, obj) != obj
+```
+
+For `obj == NULL`, `GC_base_ctx` also returns null, so the comparison passes and
+registration enters code whose invariant requires a non-null allocation base.
+The Phase A implementation of `mgc_register_finalizer` has the same defect.
+
+Recommended resolution: reject `obj == NULL` before calling `GC_base_ctx` in
+both implementations, and add null-object cases to the arena and convenience
+API tests.
+
+### 3. Medium: explicit arena roots are promised but not publicly available
+
+The `no_static_roots` option says that callers register required roots
+explicitly. The public API in `gc_ondemand.h` exposes no arena-scoped operation
+for adding or removing a root range; `GC_add_roots_ctx` and related operations
+are private.
+
+Callers can therefore disable automatic static and dynamic roots but cannot
+express selected native root ranges through the supported arena API. A root in
+a currently scanned stack frame is not an adequate substitute for a long-lived
+embedding or VM root.
+
+Recommended resolution: expose arena-scoped add/remove-root operations with a
+clear lifetime and alignment contract, or revise the option documentation and
+design so they do not promise explicit root registration.
+
+### 4. Low: `mgc_arena_destroy` has stale public documentation
+
+The comment above `mgc_arena_destroy` still says "No finalizers run." This is
+false when `run_finalizers_on_destroy` is nonzero.
+
+Recommended resolution: document both the default drop behavior and the opt-in
+run behavior at the destruction function itself.
+
+## Test coverage after the fixes
+
+The new tests materially improve coverage:
+
+- repeated convenience initialization is exercised;
+- both destroy-time finalizer policies are exercised;
+- foreign-arena, interior, and non-GC finalizer targets are exercised;
+- cross-arena heap pointers are directly shown not to retain their target,
+  outside AddressSanitizer builds where fake stack frames interfere.
+
+Still missing are:
+
+- a null finalizer target;
+- `no_static_roots` behavior and explicit selected-root retention;
+- compilation and execution of the complete suite with MSVC and MinGW;
+- an explicit contract and tests for finalizers which allocate or register
+  further finalizers during arena destruction.
+
+## Windows verification
+
+The direct MSVC check compiled the extracted source set in syntax-check mode
+with `GC_DISABLE_INCREMENTAL`, `NO_DEBUGGING`, `DONT_USE_ATEXIT`,
+`MINIGC_EXTRACTED`, and `GC_NOT_DLL` defined. It reached all source files and
+reported the undefined `mctx` error in `misc.c`. The other diagnostics were
+MSVC deprecation warnings for functions such as `getenv` and `_vsnprintf`.
+
+This was not a successful link or test run. Once the compiler error is fixed, a
+normal CMake build remains necessary to detect missing compatibility wrappers,
+unresolved symbols, and runtime failures.
+
+## Second-review conclusion
+
+The response resolves the substance of most original findings and adds useful
+tests. The project is closer to its stated design, but Windows compilation is
+still demonstrably broken and the new validation needs a null guard. Resolving
+those two high-priority findings, exposing or redefining explicit-root support,
+and correcting the destruction comment should complete the response at the API
+level. Real MSVC and MinGW build-and-test runs remain the final platform
+acceptance step.
