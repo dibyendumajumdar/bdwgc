@@ -61,30 +61,7 @@ GC_noop1_ptr(volatile void *p)
  * mark descriptors.  Note: `GC_obj_kinds[NORMAL].ok_descriptor` is
  * adjusted in `GC_init()` for `EXTRA_BYTES`.
  */
-GC_INNER struct obj_kind GC_obj_kinds[MAXOBJKINDS] = {
-  /* `PTRFREE` */
-  { &GC_aobjfreelist[0], 0 /*< filled in dynamically */,
-    /* `0 |` */ GC_DS_LENGTH, FALSE,
-    FALSE
-        /*, */ OK_DISCLAIM_INITZ },
-  /* `NORMAL` */
-  { &GC_objfreelist[0], 0,
-    /* `0 |` */ GC_DS_LENGTH, TRUE /*< add length to descriptor template */,
-    TRUE
-        /*, */ OK_DISCLAIM_INITZ },
-  /* `UNCOLLECTABLE` */
-  { &GC_uobjfreelist[0], 0,
-    /* `0 |` */ GC_DS_LENGTH, TRUE /*< add length to descriptor template */,
-    TRUE
-        /*, */ OK_DISCLAIM_INITZ },
-#ifdef GC_ATOMIC_UNCOLLECTABLE
-  /* `AUNCOLLECTABLE` */
-  { &GC_auobjfreelist[0], 0,
-    /* `0 |` */ GC_DS_LENGTH, FALSE,
-    FALSE
-        /*, */ OK_DISCLAIM_INITZ },
-#endif
-};
+/* minigc: GC_obj_kinds moved into mgc_arena; see GC_arena_set_defaults. */
 
 #ifndef GC_NO_DEINIT
 /* Note: keep this close to `GC_obj_kinds` definition. */
@@ -1126,6 +1103,9 @@ GC_push_all_eager(void *bottom, void *top)
   REGISTER word lim_addr;
   REGISTER ptr_t greatest_ha = (ptr_t)GC_greatest_plausible_heap_addr;
   REGISTER ptr_t least_ha = (ptr_t)GC_least_plausible_heap_addr;
+/* minigc: suspend the arena redirection for the local-cache trick. */
+#undef GC_greatest_plausible_heap_addr
+#undef GC_least_plausible_heap_addr
 #define GC_greatest_plausible_heap_addr greatest_ha
 #define GC_least_plausible_heap_addr least_ha
 
@@ -1150,6 +1130,9 @@ GC_push_all_eager(void *bottom, void *top)
   }
 #undef GC_greatest_plausible_heap_addr
 #undef GC_least_plausible_heap_addr
+/* minigc: re-establish the arena redirection (gc_arena.h). */
+#define GC_greatest_plausible_heap_addr (GC_ctx->greatest_plausible_heap_addr)
+#define GC_least_plausible_heap_addr (GC_ctx->least_plausible_heap_addr)
 }
 
 #if !defined(NEED_FIXUP_POINTER) && !defined(NO_ALL_INTERIOR_POINTERS) && (!defined(STACK_NOT_SCANNED) || defined(IA64) || defined(THREADS) || (defined(EMSCRIPTEN) && defined(EMSCRIPTEN_ASYNCIFY)))
@@ -1204,6 +1187,8 @@ GC_push_marked1(struct hblk *h, const hdr *hhdr)
 #  undef GC_mark_stack_limit
 #  define GC_mark_stack_top mark_stack_top
 #  define GC_mark_stack_limit mark_stack_limit
+#  undef GC_greatest_plausible_heap_addr
+#  undef GC_least_plausible_heap_addr
 #  define GC_greatest_plausible_heap_addr greatest_ha
 #  define GC_least_plausible_heap_addr least_ha
 
@@ -1225,6 +1210,9 @@ GC_push_marked1(struct hblk *h, const hdr *hhdr)
 
 #  undef GC_greatest_plausible_heap_addr
 #  undef GC_least_plausible_heap_addr
+/* minigc: re-establish the arena redirection (gc_arena.h). */
+#  define GC_greatest_plausible_heap_addr (GC_ctx->greatest_plausible_heap_addr)
+#  define GC_least_plausible_heap_addr (GC_ctx->least_plausible_heap_addr)
 #  undef GC_mark_stack_top
 #  undef GC_mark_stack_limit
 #  define GC_mark_stack_limit GC_arrays._mark_stack_limit
@@ -1254,6 +1242,8 @@ GC_push_marked2(struct hblk *h, const hdr *hhdr)
 #    undef GC_mark_stack_limit
 #    define GC_mark_stack_top mark_stack_top
 #    define GC_mark_stack_limit mark_stack_limit
+#    undef GC_greatest_plausible_heap_addr
+#    undef GC_least_plausible_heap_addr
 #    define GC_greatest_plausible_heap_addr greatest_ha
 #    define GC_least_plausible_heap_addr least_ha
 
@@ -1277,6 +1267,9 @@ GC_push_marked2(struct hblk *h, const hdr *hhdr)
 
 #    undef GC_greatest_plausible_heap_addr
 #    undef GC_least_plausible_heap_addr
+/* minigc: re-establish the arena redirection (gc_arena.h). */
+#    define GC_greatest_plausible_heap_addr (GC_ctx->greatest_plausible_heap_addr)
+#    define GC_least_plausible_heap_addr (GC_ctx->least_plausible_heap_addr)
 #    undef GC_mark_stack_top
 #    undef GC_mark_stack_limit
 #    define GC_mark_stack_limit GC_arrays._mark_stack_limit
@@ -1308,6 +1301,8 @@ GC_push_marked4(struct hblk *h, const hdr *hhdr)
 #      undef GC_mark_stack_limit
 #      define GC_mark_stack_top mark_stack_top
 #      define GC_mark_stack_limit mark_stack_limit
+#      undef GC_greatest_plausible_heap_addr
+#      undef GC_least_plausible_heap_addr
 #      define GC_greatest_plausible_heap_addr greatest_ha
 #      define GC_least_plausible_heap_addr least_ha
 
@@ -1332,6 +1327,9 @@ GC_push_marked4(struct hblk *h, const hdr *hhdr)
   }
 #      undef GC_greatest_plausible_heap_addr
 #      undef GC_least_plausible_heap_addr
+/* minigc: re-establish the arena redirection (gc_arena.h). */
+#      define GC_greatest_plausible_heap_addr (GC_ctx->greatest_plausible_heap_addr)
+#      define GC_least_plausible_heap_addr (GC_ctx->least_plausible_heap_addr)
 #      undef GC_mark_stack_top
 #      undef GC_mark_stack_limit
 #      define GC_mark_stack_limit GC_arrays._mark_stack_limit

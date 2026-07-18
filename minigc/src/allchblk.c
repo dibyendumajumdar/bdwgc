@@ -17,11 +17,7 @@
 
 #include "private/gc_priv.h"
 
-#ifdef GC_USE_ENTIRE_HEAP
-int GC_use_entire_heap = TRUE;
-#else
-int GC_use_entire_heap = FALSE;
-#endif
+/* minigc: GC_use_entire_heap moved into mgc_arena. */
 
 /*
  * Free heap blocks are kept on one of several free lists, depending on
@@ -54,8 +50,7 @@ int GC_use_entire_heap = FALSE;
  * of header structure associated with block.  Remains externally visible
  * as used by GNU `gcj`.
  */
-STATIC
-struct hblk *GC_hblkfreelist[N_HBLK_FLS + 1] = { NULL };
+/* minigc: GC_hblkfreelist moved into mgc_arena. */
 
 GC_API void GC_CALL
 GC_iterate_free_hblks(GC_walk_free_blk_fn fn, void *client_data)
@@ -72,8 +67,7 @@ GC_iterate_free_hblks(GC_walk_free_blk_fn fn, void *client_data)
 }
 
 /* Number of free bytes on each list.  Remains visible to `gcj`. */
-STATIC
-word GC_free_bytes[N_HBLK_FLS + 1] = { 0 };
+/* minigc: GC_free_bytes moved into mgc_arena. */
 
 #ifndef GC_NO_DEINIT
 GC_INNER void

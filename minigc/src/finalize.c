@@ -1162,7 +1162,7 @@ GC_finalize(void)
  * of `GC_invoke_finalizers()`; zero means no limit.  Accessed with the
  * allocator lock held.
  */
-STATIC unsigned GC_interrupt_finalizers = 0;
+/* minigc: GC_interrupt_finalizers moved into mgc_arena. */
 
 #  ifndef JAVA_FINALIZATION_NOT_NEEDED
 

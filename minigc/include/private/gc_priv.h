@@ -1903,7 +1903,7 @@ struct _GC_arrays {
 
 };
 
-GC_API_PRIV struct _GC_arrays GC_arrays;
+/* minigc: GC_arrays is now a field of struct mgc_arena (gc_arena.h). */
 #define beginGC_arrays ((ptr_t)(&GC_arrays))
 #define endGC_arrays (beginGC_arrays + sizeof(GC_arrays))
 
@@ -1915,7 +1915,7 @@ GC_API_PRIV struct _GC_arrays GC_arrays;
 #    define MAXOBJKINDS 24
 #  endif
 #endif
-GC_EXTERN struct obj_kind {
+struct obj_kind {
   /*
    * Array of free-list headers for this kind of object.  Point either
    * to `GC_arrays` or to storage allocated with `GC_scratch_alloc()`.
@@ -1941,7 +1941,7 @@ GC_EXTERN struct obj_kind {
   GC_bool ok_init;
 
 #  define OK_DISCLAIM_INITZ /*< empty */
-} GC_obj_kinds[MAXOBJKINDS];
+}; /* minigc: GC_obj_kinds is now a field of struct mgc_arena. */
 
 #define beginGC_obj_kinds ((ptr_t)(&GC_obj_kinds[0]))
 #define endGC_obj_kinds (beginGC_obj_kinds + sizeof(GC_obj_kinds))
@@ -3167,5 +3167,7 @@ extern __thread unsigned char GC_cancel_disable_count;
 #endif /* !I386 && !NO_LONGLONG64 */
 
 EXTERN_C_END
+
+#include "gc_arena.h" /*< minigc: arena state redirection */
 
 #endif /* GC_PRIVATE_H */

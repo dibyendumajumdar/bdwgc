@@ -39,13 +39,7 @@ extern "C" {
 #  endif
 #endif
 
-GC_API_PRIV void **GC_APIVAR_CONST GC_objfreelist_ptr;
-GC_API_PRIV void **GC_APIVAR_CONST GC_aobjfreelist_ptr;
-GC_API_PRIV void **GC_APIVAR_CONST GC_uobjfreelist_ptr;
-
-#ifdef GC_ATOMIC_UNCOLLECTABLE
-GC_API_PRIV void **GC_APIVAR_CONST GC_auobjfreelist_ptr;
-#endif
+/* minigc: the *objfreelist_ptr aliases are macros in gc_arena.h. */
 
 /*
  * Manually update the number of bytes allocated during the current

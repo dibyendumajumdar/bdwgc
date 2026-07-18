@@ -1,7 +1,8 @@
 # minigc: A Single-Threaded, On-Demand Conservative Mark-Sweep GC Extracted from bdwgc
 
-Status: Phases A and B complete (verified on Linux/x86_64; Windows/macOS
-builds pending)
+Status: Phases A, B, and C stage 1 complete (verified on Linux/x86_64;
+Windows/macOS builds pending). C stage 2 — explicit parameter threading —
+not yet started; see §8.5.
 Author: Dibyendu Majumdar (with Claude)
 Date: 2026-07-16
 
@@ -264,22 +265,59 @@ size, detected platform properties) may remain global.
 - Single-threaded rule unchanged: all arenas are used from the one
   thread; two arenas never collect concurrently.
 
-### 8.4 Steps
+### 8.4 Stage 1 — state consolidation and arena API (done)
 
-1. Define `struct mgc_arena` in the Phase B tree, embedding `GC_arrays`
-   plus the audited stragglers (§8.2); `mgc_arena_create` performs what
-   `GC_init` did, per instance.
-2. Thread `mgc_arena *` through all internal functions, file by file, in
-   dependency order (`headers.c`, `allchblk.c`, `new_hblk.c` ->
-   `malloc.c`/`mallocx.c` -> `mark.c`, `mark_rts.c`, `reclaim.c`,
-   `alloc.c` -> `finalize.c`, `misc.c`), keeping the tree compiling at
-   each step by temporarily passing a file-local `&the_arena`.
-3. Remove the temporary single instance; convert the public API.
-4. Verify: Phase B test suite ported to one arena (behavior must match
-   the Phase B baseline), plus new tests — two arenas with interleaved
-   allocation, collection of one not disturbing the other, destroy
-   releasing all memory (RSS/heap accounting), forbidden cross-arena
-   pointer demonstrably unsupported (documented, not asserted).
+The audit (via `nm` on the built library) found the state outside
+`GC_arrays` to be small: ~25 named globals plus 6 function-local statics
+in `alloc.c`; everything else was already inside `GC_arrays` or is
+legitimately process-wide (stack bottom, page size, logging, callbacks,
+immutable platform facts).
+
+As executed:
+
+1. `include/private/gc_arena.h` defines `struct mgc_arena`: `GC_arrays`
+   plus every audited straggler, plus an OS-region log. `src/arena.c`
+   holds per-arena runtime defaults (`GC_arena_set_defaults`, mirroring
+   the deleted static initializers — notably `GC_obj_kinds`, whose
+   upstream initializer took addresses of `GC_arrays` fields at compile
+   time) and the arena lifecycle.
+2. A `GC_ctx` current-arena pointer (statically aimed at a default
+   arena, so plain `GC_*` entry points and `gctest` work unchanged) with
+   object-like macros redirecting each historical global name to
+   `GC_ctx->field`. The macro layer converts every use site in the tree
+   without textual edits; the only manual repair was `mark.c`, which
+   locally `#define`/`#undef`s the plausible-heap-bounds names as a
+   loop-caching trick and needed the redirection re-established after
+   each `#undef`.
+3. `GC_os_get_mem` logs every OS chunk against the owning arena, which
+   makes `mgc_arena_destroy` a walk of that log (munmap/`VirtualFree`) —
+   all memory returned without a collection, then the arena struct is
+   freed.
+4. Public API in `gc_ondemand.h`: `mgc_arena_create/destroy`,
+   `mgc_arena_alloc[_atomic]`, `mgc_arena_collect`,
+   `mgc_arena_heap_size/free_bytes`. Entry points switch `GC_ctx` and
+   call the existing `GC_*` machinery. Created arenas are on-demand-only
+   (`GC_disable()` at creation), and each arena registers the process's
+   static data segments as its own roots (per-arena root sets, §8.3).
+
+Verification (Linux/x86_64): `gctest` and `ondemand_test` against the
+arena-fied tree behave identically to the pre-arena Phase B tree (single
+default arena); new `tests/arena_test.c` exercises two interleaved
+arenas — collecting one reclaims only its garbage and provably does not
+touch the other's heap numbers or live data, destroy leaves the survivor
+fully functional, and arenas can be recreated after destroy.
+
+### 8.5 Stage 2 — explicit parameter threading (not started)
+
+The chosen end state (§8.1) still stands: thread `mgc_arena *` through
+all internal functions file by file, in dependency order (`headers.c`,
+`allchblk.c`, `new_hblk.c` -> `malloc.c`/`mallocx.c` -> `mark.c`,
+`mark_rts.c`, `reclaim.c`, `alloc.c` -> `finalize.c`, `misc.c`), keeping
+the tree compiling at each step. The `gc_arena.h` macro layer makes this
+incremental: as a function gains its `mgc_arena *ctx` parameter, the
+macros can be retargeted from `GC_ctx` to `ctx` per file, and `GC_ctx`
+disappears when the last file converts. Stage 1's tests are the
+regression harness for every step.
 
 ## 9. Risks and notes
 

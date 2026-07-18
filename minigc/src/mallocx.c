@@ -15,6 +15,7 @@
  * modified is included with the above copyright notice.
  */
 
+/* minigc: *objfreelist_ptr aliases are macros in gc_arena.h. */
 #include "private/gc_priv.h"
 
 /*
@@ -34,11 +35,7 @@
  * or introducing dependencies on internal data structure layouts.
  */
 #include "private/gc_alloc_ptrs.h"
-void **const GC_objfreelist_ptr = GC_objfreelist;
-void **const GC_aobjfreelist_ptr = GC_aobjfreelist;
-void **const GC_uobjfreelist_ptr = GC_uobjfreelist;
 #ifdef GC_ATOMIC_UNCOLLECTABLE
-void **const GC_auobjfreelist_ptr = GC_auobjfreelist;
 #endif
 
 GC_API int GC_CALL

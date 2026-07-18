@@ -1,0 +1,202 @@
+/*
+ * minigc Phase C: arena (context) lifecycle.
+ * See docs/minigc-design.md section 8 and include/private/gc_arena.h.
+ */
+
+#include "private/gc_priv.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef ANY_MSWIN
+#  include <windows.h>
+#else
+#  include <sys/mman.h>
+#endif
+
+#include "gc_ondemand.h"
+
+/* The default arena keeps plain GC_* entry points working unchanged. */
+struct mgc_arena GC_default_arena;
+struct mgc_arena *GC_ctx = &GC_default_arena;
+
+/*
+ * Mirror of the static initializers that were deleted when the globals
+ * moved into the arena.  All other fields want zero, which they have
+ * (BSS for the default arena, calloc for created ones).
+ * Uses the redirection macros, hence requires GC_ctx == a.
+ */
+GC_INNER void
+GC_arena_set_defaults(struct mgc_arena *a)
+{
+  GC_ASSERT(GC_ctx == a);
+  if (a->defaults_set)
+    return;
+  a->defaults_set = TRUE;
+
+  /* from misc.c */
+  GC_n_mark_procs = GC_RESERVED_MARK_PROCS;
+  GC_n_kinds = GC_N_KINDS_INITIAL_VALUE;
+#ifdef FINALIZE_ON_DEMAND
+  GC_finalize_on_demand = 1;
+#endif
+
+  /* from mark.c: GC_obj_kinds initializer (freelists now per-arena) */
+  {
+    struct obj_kind *ok = GC_obj_kinds;
+
+    /* PTRFREE */
+    ok[PTRFREE].ok_freelist = &GC_aobjfreelist[0];
+    ok[PTRFREE].ok_descriptor = /* 0 | */ GC_DS_LENGTH;
+    ok[PTRFREE].ok_relocate_descr = FALSE;
+    ok[PTRFREE].ok_init = FALSE;
+    /* NORMAL */
+    ok[NORMAL].ok_freelist = &GC_objfreelist[0];
+    ok[NORMAL].ok_descriptor = /* 0 | */ GC_DS_LENGTH;
+    ok[NORMAL].ok_relocate_descr = TRUE; /*< add length to descriptor */
+    ok[NORMAL].ok_init = TRUE;
+    /* UNCOLLECTABLE */
+    ok[UNCOLLECTABLE].ok_freelist = &GC_uobjfreelist[0];
+    ok[UNCOLLECTABLE].ok_descriptor = /* 0 | */ GC_DS_LENGTH;
+    ok[UNCOLLECTABLE].ok_relocate_descr = TRUE;
+    ok[UNCOLLECTABLE].ok_init = TRUE;
+#ifdef GC_ATOMIC_UNCOLLECTABLE
+    ok[AUNCOLLECTABLE].ok_freelist = &GC_auobjfreelist[0];
+    ok[AUNCOLLECTABLE].ok_descriptor = /* 0 | */ GC_DS_LENGTH;
+    ok[AUNCOLLECTABLE].ok_relocate_descr = FALSE;
+    ok[AUNCOLLECTABLE].ok_init = FALSE;
+#endif
+  }
+
+  /* from alloc.c */
+#ifdef GC_FULL_FREQ
+  GC_full_freq = GC_FULL_FREQ;
+#else
+  GC_full_freq = 19;
+#endif
+#ifdef GC_DONT_EXPAND
+  GC_dont_expand = TRUE;
+#endif
+#ifdef GC_FREE_SPACE_DIVISOR
+  GC_free_space_divisor = GC_FREE_SPACE_DIVISOR;
+#else
+  GC_free_space_divisor = 3;
+#endif
+#ifdef GC_TIME_LIMIT
+  GC_time_limit = GC_TIME_LIMIT;
+#else
+  GC_time_limit = 15;
+#endif
+  GC_rate = GC_RATE;
+  max_prior_attempts = MAX_PRIOR_ATTEMPTS;
+  min_bytes_allocd_minimum = 1;
+#ifdef GC_ALLOCD_BYTES_PER_FINALIZER
+  GC_allocd_bytes_per_finalizer = GC_ALLOCD_BYTES_PER_FINALIZER;
+#else
+  GC_allocd_bytes_per_finalizer = 10000;
+#endif
+  GC_least_plausible_heap_addr = MAKE_CPTR(GC_WORD_MAX);
+
+  /* from allchblk.c */
+#ifdef GC_USE_ENTIRE_HEAP
+  GC_use_entire_heap = TRUE;
+#endif
+}
+
+GC_INNER void
+GC_arena_note_region(ptr_t base, size_t bytes)
+{
+  struct mgc_arena *a = GC_ctx;
+
+  if (a->n_os_regions == a->cap_os_regions) {
+    size_t ncap = a->cap_os_regions ? a->cap_os_regions * 2 : 32;
+    struct mgc_os_region *nr
+        = realloc(a->os_regions, ncap * sizeof(struct mgc_os_region));
+
+    if (NULL == nr)
+      ABORT("Cannot grow arena region log");
+    a->os_regions = nr;
+    a->cap_os_regions = ncap;
+  }
+  a->os_regions[a->n_os_regions].base = base;
+  a->os_regions[a->n_os_regions].bytes = bytes;
+  a->n_os_regions++;
+}
+
+/* ----------------------------------------------- public arena API --- */
+
+mgc_arena *
+mgc_arena_create(void)
+{
+  struct mgc_arena *a = calloc(1, sizeof(struct mgc_arena));
+
+  if (NULL == a)
+    return NULL;
+  GC_ctx = a;
+  GC_arena_set_defaults(a);
+  GC_set_dont_precollect(1);
+  GC_init();
+  GC_set_finalize_on_demand(1);
+  GC_disable(); /*< collection happens only via mgc_arena_collect() */
+  return (mgc_arena *)a;
+}
+
+void
+mgc_arena_destroy(mgc_arena *arena)
+{
+  struct mgc_arena *a = (struct mgc_arena *)arena;
+  size_t i;
+
+  /* Return every OS chunk this arena ever obtained; no collection. */
+  for (i = 0; i < a->n_os_regions; i++) {
+#ifdef ANY_MSWIN
+    (void)VirtualFree(a->os_regions[i].base, 0, MEM_RELEASE);
+#else
+    (void)munmap(a->os_regions[i].base, a->os_regions[i].bytes);
+#endif
+  }
+  free(a->os_regions);
+  if (a == &GC_default_arena) {
+    memset(a, 0, sizeof(*a));
+  } else {
+    free(a);
+  }
+  if (GC_ctx == a)
+    GC_ctx = &GC_default_arena;
+}
+
+void *
+mgc_arena_alloc(mgc_arena *a, size_t size)
+{
+  GC_ctx = (struct mgc_arena *)a;
+  return GC_malloc(size);
+}
+
+void *
+mgc_arena_alloc_atomic(mgc_arena *a, size_t size)
+{
+  GC_ctx = (struct mgc_arena *)a;
+  return GC_malloc_atomic(size);
+}
+
+int
+mgc_arena_collect(mgc_arena *a)
+{
+  GC_ctx = (struct mgc_arena *)a;
+  GC_gcollect(); /*< the extracted tree ignores GC_dont_gc here */
+  return GC_invoke_finalizers();
+}
+
+size_t
+mgc_arena_heap_size(mgc_arena *a)
+{
+  GC_ctx = (struct mgc_arena *)a;
+  return GC_get_heap_size();
+}
+
+size_t
+mgc_arena_free_bytes(mgc_arena *a)
+{
+  GC_ctx = (struct mgc_arena *)a;
+  return GC_get_free_bytes();
+}
