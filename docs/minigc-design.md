@@ -484,6 +484,31 @@ retention remains implicit in gctest. Still open: Windows execution,
 null/invalid arena handles (documented as undefined behavior rather than
 checked).
 
+### 8.9 Second-review resolutions (2026-07-18)
+
+- **R2-1 (Windows: `mctx` undeclared in `GC_default_on_abort`)** —
+  fixed: `GC_win32_MessageBoxA` is process-wide again (it never used its
+  arena argument). The reviewer was right that "the audit reports zero
+  issues" overstated closure: that audit only examined functions the
+  Linux compiler skipped *entirely*, not platform-guarded regions inside
+  functions it compiled — which is exactly where this bug lived. A
+  second audit now also walks `#if`-guarded platform regions within
+  compiled functions looking for `mctx` uses without a declaration; it
+  reports only known false positives (local bindings). MSVC/MinGW build
+  runs remain the acceptance criterion.
+- **R2-2 (NULL passes finalizer validation)** — fixed in both
+  `mgc_arena_register_finalizer` and the convenience layer
+  (`NULL == obj` rejected before `GC_base` is consulted); both test
+  programs assert the rejection.
+- **R2-3 (explicit roots promised but not exposed)** — implemented:
+  `mgc_arena_add_roots` / `mgc_arena_remove_roots` with a documented
+  lifetime/alignment contract. `arena_test` now proves the full
+  `no_static_roots` story: a static-data pointer does not retain an
+  object in an isolated arena, an explicitly added root range does, and
+  removal makes the object collectable again.
+- **R2-4 (stale `mgc_arena_destroy` comment)** — fixed; the header now
+  documents both destroy policies.
+
 ## 9. Risks and notes
 
 - `os_dep.c`/`gcconfig.h` remain the hairiest part of Phase B even for
