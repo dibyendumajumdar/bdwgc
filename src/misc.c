@@ -1128,7 +1128,7 @@ DECLSPEC_IMPORT HRESULT WINAPI RoGetActivationFactory(HSTRING appDataClassName,
                                                       void **factory);
 
 static GC_bool
-getWinRTLogPath(struct mgc_arena *mctx, wchar_t *buf, size_t bufLen)
+getWinRTLogPath(wchar_t *buf, size_t bufLen)
 {
   static const GUID kIID_IApplicationDataStatics
       = { 0x5612147B, 0xE843, 0x45E3, 0x94, 0xD8, 0x06,
@@ -1194,7 +1194,7 @@ GC_CreateLogFile(void)
   TCHAR pathBuf[_MAX_PATH + 0x10]; /*< buffer for file path plus extension */
 
   hFile = INVALID_HANDLE_VALUE;
-  if (getWinRTLogPath(mctx, pathBuf, _MAX_PATH + 1)) {
+  if (getWinRTLogPath(pathBuf, _MAX_PATH + 1)) {
     CREATEFILE2_EXTENDED_PARAMETERS extParams;
 
     BZERO(&extParams, sizeof(extParams));
@@ -2080,8 +2080,8 @@ GC_get_dont_expand_ctx(struct mgc_arena *mctx)
   return GC_dont_expand;
 }
 
-GC_API void GC_CALL
-GC_set_no_dls(int value)
+GC_INNER void
+GC_set_no_dls_ctx(struct mgc_arena *mctx, int value)
 {
   /* Note: -1 was used to retrieve old value in gc-7.2. */
   GC_ASSERT(value != -1);
@@ -2089,8 +2089,8 @@ GC_set_no_dls(int value)
   GC_no_dls = value;
 }
 
-GC_API int GC_CALL
-GC_get_no_dls(void)
+GC_INNER int
+GC_get_no_dls_ctx(struct mgc_arena *mctx)
 {
   return GC_no_dls;
 }

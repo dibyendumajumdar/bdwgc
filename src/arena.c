@@ -121,13 +121,17 @@ GC_arena_note_region(struct mgc_arena *mctx, ptr_t base, size_t bytes)
 /* ----------------------------------------------- public arena API --- */
 
 mgc_arena *
-mgc_arena_create(void)
+mgc_arena_create(const mgc_arena_options *opts)
 {
   struct mgc_arena *const mctx = calloc(1, sizeof(struct mgc_arena));
 
   if (NULL == mctx)
     return NULL;
   GC_arena_set_defaults(mctx);
+  if (opts != NULL) {
+    mctx->no_dls = opts->no_static_roots;
+    mctx->run_finalizers_on_destroy = opts->run_finalizers_on_destroy;
+  }
   GC_set_dont_precollect(1); /*< process-wide policy */
   GC_init_ctx(mctx);
   GC_set_finalize_on_demand_ctx(mctx, 1);
@@ -141,6 +145,11 @@ mgc_arena_destroy(mgc_arena *arena)
   struct mgc_arena *a = (struct mgc_arena *)arena;
   size_t i;
 
+  if (a->run_finalizers_on_destroy) {
+    /* Run every outstanding finalizer (reachable or not) before the
+       heap disappears; see mgc_arena_options. */
+    GC_finalize_all_ctx(a);
+  }
   /* Return every OS chunk this arena ever obtained; no collection. */
   for (i = 0; i < a->n_os_regions; i++) {
 #ifdef ANY_MSWIN
@@ -202,13 +211,19 @@ mgc_arena_collection_count(mgc_arena *a)
   return (size_t)GC_get_gc_no_ctx(mctx);
 }
 
-void
+int
 mgc_arena_register_finalizer(mgc_arena *a, void *obj,
                              void (*fn)(void *obj, void *client_data),
                              void *client_data)
 {
   struct mgc_arena *const mctx = (struct mgc_arena *)a;
 
+  /* The object must be the base address of an allocation owned by THIS
+     arena: interior pointers, foreign arenas' objects, and non-GC
+     addresses are rejected (upstream enforced this only by assertion). */
+  if (GC_base_ctx(mctx, obj) != obj)
+    return -1;
   GC_register_finalizer_no_order_ctx(mctx, obj, (GC_finalization_proc)fn,
                                      client_data, NULL, NULL);
+  return 0;
 }

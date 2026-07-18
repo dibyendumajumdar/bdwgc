@@ -74,6 +74,13 @@ main(void)
   size_t i, before, after;
 
   mgc_init();
+  {
+    /* mgc_init must be idempotent (review F1): same heap, no leak. */
+    size_t h0 = mgc_heap_size();
+
+    mgc_init();
+    CHECK(mgc_heap_size() == h0, "second mgc_init must keep the heap");
+  }
 
   /* --- 1. no collection during allocation --- */
   make_garbage(200000); /* ~25 MB of garbage */

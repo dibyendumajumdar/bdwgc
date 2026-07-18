@@ -91,7 +91,7 @@ GC_realloc_ctx(struct mgc_arena *mctx, void *p, size_t lb)
   }
   if (0 == lb) /* `&& p != NULL` */ {
 #ifndef IGNORE_FREE
-    GC_free(p);
+    GC_free_ctx(mctx, p);
 #endif
     return NULL;
   }
@@ -179,7 +179,7 @@ GC_realloc_ctx(struct mgc_arena *mctx, void *p, size_t lb)
      */
     BCOPY(p, result, sz);
 #ifndef IGNORE_FREE
-    GC_free((ptr_t)cleared_p);
+    GC_free_ctx(mctx, (ptr_t)cleared_p);
 #endif
   }
   return result;
@@ -484,8 +484,8 @@ GC_strndup_ctx(struct mgc_arena *mctx, const char *str, size_t size)
 #ifdef GC_REQUIRE_WCSDUP
 #  include <wchar.h> /*< for `wcslen()` */
 
-GC_API GC_ATTR_MALLOC wchar_t *GC_CALL
-GC_wcsdup(const wchar_t *str)
+GC_INNER wchar_t *
+GC_wcsdup_ctx(struct mgc_arena *mctx, const wchar_t *str)
 {
   size_t lb = (wcslen(str) + 1) * sizeof(wchar_t);
   wchar_t *copy = (wchar_t *)GC_malloc_atomic_ctx(mctx, lb);

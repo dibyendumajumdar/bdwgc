@@ -254,14 +254,18 @@ size, detected platform properties) may remain global.
   per-arena, so words pointing into other arenas' heaps are simply
   ignored, exactly like non-pointers.)
 - **Roots are per-arena.** Each arena scans registers + stack + its own
-  explicitly registered static roots. Automatic registration of the main
-  program's data segments becomes opt-in at `mgc_arena_create` time,
-  since scanning shared globals from several arenas would effectively
-  create cross-arena roots.
+  root set. By default every arena registers the process's static data
+  segments (so a shared global pointer keeps its target alive in
+  whichever arena owns it — deliberate, since embedders commonly keep
+  VM handles in globals); `mgc_arena_options.no_static_roots` opts an
+  arena out, leaving root registration entirely to the caller.
 - **`mgc_arena_destroy` frees everything without a collection**: each
-  arena owns its heap-section list, so destruction walks it and returns
-  all memory to the OS. Finalizers of surviving objects are either run or
-  dropped per an option in `mgc_arena_options`.
+  arena owns its OS-region log, so destruction walks it and returns all
+  memory to the OS. Outstanding finalizers are dropped by default;
+  `mgc_arena_options.run_finalizers_on_destroy` instead runs every
+  registered finalizer (reachable or not, via `GC_finalize_all_ctx`)
+  before the heap is released. Resources owned outside the GC heap are
+  the caller's responsibility under the default policy.
 - Single-threaded rule unchanged: all arenas are used from the one
   thread; two arenas never collect concurrently.
 
@@ -431,6 +435,54 @@ firing on the second collection. The doomed pointer can survive in dead
 stack frames below `main` (standard conservative-GC behavior; upstream
 tests collect repeatedly for the same reason); the previous single-collect
 pass depended on the legacy call path's incidental stack layout.
+
+### 8.8 Independent review resolutions (2026-07-18)
+
+Responses to `docs/minigc-review.md`:
+
+- **F1 (repeated `mgc_init` leaks)** — fixed: `mgc_init` is idempotent
+  (documented in the header); `ondemand_test` asserts a second call
+  keeps the heap. No reinitialization lifecycle is offered on the
+  convenience layer; explicit lifetimes use `mgc_arena_create/destroy`.
+- **F2 (destroy finalizer policy missing)** — implemented:
+  `mgc_arena_options.run_finalizers_on_destroy`; default remains
+  drop-and-release, now stated explicitly in §8.3 together with its
+  resource-ownership implication. `arena_test` covers both policies.
+- **F3 (unvalidated finalizer registration)** — fixed:
+  `mgc_arena_register_finalizer` (and `mgc_register_finalizer`) return
+  `int` and reject, via `GC_base_ctx`, interior pointers, other arenas'
+  objects, and non-GC addresses. `arena_test` covers all three.
+- **F4 (design/API divergence)** — resolved both ways:
+  `mgc_arena_create(const mgc_arena_options *)` now exists
+  (`NULL` = defaults) with `no_static_roots` opt-out, and §8.3 was
+  rewritten to state the actual default root semantics and its
+  rationale.
+- **F5 (Windows compile failure)** — root cause identified with high
+  confidence: every threading pass was compile-driven on Linux, so
+  functions inside `MSWIN32`/`DARWIN`-only regions never received their
+  `mctx` parameters/bindings. A symbol-level audit (functions present in
+  the sources but absent from the Linux objects, cross-checked for
+  `mctx` use, signature mismatches, and calls to compat-owned symbols)
+  found and fixed: `GC_CreateLogFile` + `getWinRTLogPath` (un-threaded —
+  logging is process-wide), `GC_win32_free_heap` (now `_ctx` + compat
+  wrapper), `GC_wcsdup` and `GC_malloc_atomic_uncollectable` (config-
+  gated, now `_ctx` + compat wrappers), two unrewritten calls in
+  `GC_check_finalizer_nested` and `GC_print_callers`, and two stale
+  `GC_free` calls in `mallocx.c` that archive linking had masked (found
+  by a whole-program ASan build, now part of the routine). The audit now
+  reports zero issues; no Windows toolchain exists in this environment,
+  so an MSVC/MinGW build run remains the outstanding confirmation.
+  `uffdwp_monitor_thread` is annotated as dead code (its guard was
+  outside the unifdef macro set) and is a deletion candidate.
+
+New tests from the review's coverage list: repeated `mgc_init`,
+destroy-time finalizer policy (both settings), wrong-arena / interior /
+non-GC finalizer registration, cross-arena pointer non-tracing (asserted
+via the target's finalizer, with explicit dead-stack scrubbing; skipped
+under ASan whose fake stacks defeat the scrubbing), and static-root
+retention remains implicit in gctest. Still open: Windows execution,
+null/invalid arena handles (documented as undefined behavior rather than
+checked).
 
 ## 9. Risks and notes
 

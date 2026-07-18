@@ -916,8 +916,8 @@ GC_check_finalizer_nested(struct mgc_arena *mctx)
   unsigned nesting_level = GC_finalizer_nested;
   if (nesting_level) {
     /*
-     * We are inside another `GC_invoke_finalizers()`.  Skip some
-     * implicitly-called `GC_invoke_finalizers()` depending on the
+     * We are inside another `GC_invoke_finalizers_ctx(mctx)`.  Skip some
+     * implicitly-called `GC_invoke_finalizers_ctx(mctx)` depending on the
      * nesting (recursion) level.
      */
     if ((unsigned)(++GC_finalizer_skipped) < (1U << nesting_level))

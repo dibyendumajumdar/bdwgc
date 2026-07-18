@@ -48,6 +48,8 @@ struct mgc_arena {
   int dont_gc;
   int finalize_on_demand;
   int java_finalization;
+  int no_dls; /*< skip static/dynamic data segment registration */
+  int run_finalizers_on_destroy;
 
   /* --- movers from alloc.c --- */
   word gc_no;
@@ -110,6 +112,7 @@ GC_INNER void GC_arena_note_region(struct mgc_arena *mctx, ptr_t base,
 #define GC_n_kinds (mctx->n_kinds)
 #define GC_n_mark_procs (mctx->n_mark_procs)
 #define GC_dont_gc (mctx->dont_gc)
+#define GC_no_dls (mctx->no_dls)
 #define GC_finalize_on_demand (mctx->finalize_on_demand)
 #define GC_java_finalization (mctx->java_finalization)
 #define GC_gc_no (mctx->gc_no)

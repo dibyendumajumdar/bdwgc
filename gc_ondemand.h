@@ -18,7 +18,8 @@ extern "C" {
 #endif
 
 /* Initialize the collector and disable automatic collection.
-   Must be called before any allocation, from the main thread. */
+   Must be called before any allocation, from the main thread.
+   Idempotent: repeated calls keep the existing heap and leak nothing. */
 void mgc_init(void);
 
 /* Allocate an object that may contain pointers; scanned conservatively. */
@@ -39,10 +40,12 @@ size_t mgc_free_bytes(void);
 /* Number of completed collections since mgc_init(). */
 size_t mgc_collection_count(void);
 
-/* Register a finalizer to run (from mgc_collect) once obj is unreachable. */
-void mgc_register_finalizer(void *obj,
-                            void (*fn)(void *obj, void *client_data),
-                            void *client_data);
+/* Register a finalizer to run (from mgc_collect) once obj is
+   unreachable.  Same validity rules and result as
+   mgc_arena_register_finalizer. */
+int mgc_register_finalizer(void *obj,
+                           void (*fn)(void *obj, void *client_data),
+                           void *client_data);
 
 /* ---- Phase C: arena API (extracted tree only) ---------------------- */
 
@@ -51,8 +54,22 @@ void mgc_register_finalizer(void *obj,
    Cross-arena pointers are NOT traced. Single-threaded use only. */
 typedef struct mgc_arena mgc_arena;
 
-/* Create an arena (collection disabled: on-demand only). NULL on OOM. */
-mgc_arena *mgc_arena_create(void);
+typedef struct mgc_arena_options {
+  /* Nonzero: do not register the process's static data (or loaded
+     libraries' data segments) as roots for this arena; the caller
+     registers any roots explicitly.  Default (0): statics are scanned,
+     so a global pointer keeps an object of this arena alive. */
+  int no_static_roots;
+  /* Nonzero: mgc_arena_destroy runs every outstanding finalizer
+     (reachable or not) before releasing the heap.  Default (0):
+     finalizers are dropped; resources they manage outside the GC heap
+     are the caller's responsibility. */
+  int run_finalizers_on_destroy;
+} mgc_arena_options;
+
+/* Create an arena (collection disabled: on-demand only).
+   opts may be NULL for defaults. Returns NULL on OOM. */
+mgc_arena *mgc_arena_create(const mgc_arena_options *opts);
 
 /* Return all the arena's memory to the OS without collecting, and free
    the arena itself. No finalizers run. */
@@ -68,10 +85,13 @@ size_t mgc_arena_heap_size(mgc_arena *a);
 size_t mgc_arena_free_bytes(mgc_arena *a);
 size_t mgc_arena_collection_count(mgc_arena *a);
 
-/* Per-arena finalizer registration (runs from mgc_arena_collect). */
-void mgc_arena_register_finalizer(mgc_arena *a, void *obj,
-                                  void (*fn)(void *obj, void *client_data),
-                                  void *client_data);
+/* Per-arena finalizer registration (runs from mgc_arena_collect).
+   obj must be the base address of an allocation owned by arena a;
+   returns 0 on success, -1 if obj is an interior pointer, another
+   arena's object, or not a GC address at all. */
+int mgc_arena_register_finalizer(mgc_arena *a, void *obj,
+                                 void (*fn)(void *obj, void *client_data),
+                                 void *client_data);
 
 #ifdef __cplusplus
 }
