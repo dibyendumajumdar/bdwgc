@@ -34,13 +34,13 @@ GC_add_smashed(struct mgc_arena *mctx, ptr_t smashed)
   GC_ASSERT(I_HOLD_LOCK());
   GC_ASSERT(GC_is_marked_ctx(mctx, GC_base_ctx(mctx, smashed)));
   /* FIXME: Prevent adding an object while printing smashed list. */
-  GC_smashed[GC_n_smashed] = smashed;
+  mctx->_smashed[mctx->_n_smashed] = smashed;
   /*
    * In case of overflow, we keep the first `MAX_SMASHED - 1` entries
    * plus the last one.
    */
-  if (GC_n_smashed < MAX_SMASHED - 1)
-    ++GC_n_smashed;
+  if (mctx->_n_smashed < MAX_SMASHED - 1)
+    ++mctx->_n_smashed;
   GC_SET_HAVE_ERRORS();
 }
 
@@ -71,17 +71,17 @@ GC_print_all_smashed_proc(struct mgc_arena *mctx)
   unsigned i;
 
   GC_ASSERT(I_DONT_HOLD_LOCK());
-  if (0 == GC_n_smashed)
+  if (0 == mctx->_n_smashed)
     return;
   GC_err_printf("GC_check_heap_block: found %u smashed heap objects:\n",
-                GC_n_smashed);
-  for (i = 0; i < GC_n_smashed; ++i) {
-    ptr_t base = (ptr_t)GC_base_ctx(mctx, GC_smashed[i]);
+                mctx->_n_smashed);
+  for (i = 0; i < mctx->_n_smashed; ++i) {
+    ptr_t base = (ptr_t)GC_base_ctx(mctx, mctx->_smashed[i]);
 
-    GC_print_smashed_obj(mctx, "", base + sizeof(oh), GC_smashed[i]);
-    GC_smashed[i] = NULL;
+    GC_print_smashed_obj(mctx, "", base + sizeof(oh), mctx->_smashed[i]);
+    mctx->_smashed[i] = NULL;
   }
-  GC_n_smashed = 0;
+  mctx->_n_smashed = 0;
 }
 
 GC_INNER int
@@ -109,11 +109,11 @@ GC_INNER void
 GC_push_reclaim_structures(struct mgc_arena *mctx)
 {
 #ifndef NO_FIND_LEAK
-  if (UNLIKELY(GC_n_leaked > 0))
-    GC_push_all_ctx(mctx, GC_leaked, GC_leaked + GC_n_leaked);
+  if (UNLIKELY(mctx->_n_leaked > 0))
+    GC_push_all_ctx(mctx, mctx->_leaked, mctx->_leaked + mctx->_n_leaked);
 #endif
-  if (UNLIKELY(GC_n_smashed > 0))
-    GC_push_all_ctx(mctx, GC_smashed, GC_smashed + GC_n_smashed);
+  if (UNLIKELY(mctx->_n_smashed > 0))
+    GC_push_all_ctx(mctx, mctx->_smashed, mctx->_smashed + mctx->_n_smashed);
 }
 
 GC_INNER void
@@ -150,18 +150,18 @@ GC_print_all_errors(struct mgc_arena *mctx)
   have_errors = get_have_errors();
   printing_errors = TRUE;
 #  ifndef NO_FIND_LEAK
-  n_leaked = GC_n_leaked;
+  n_leaked = mctx->_n_leaked;
   if (n_leaked > 0)
   {
     GC_ASSERT(n_leaked <= MAX_LEAKED);
-    BCOPY(GC_leaked, leaked, n_leaked * sizeof(ptr_t));
-    GC_n_leaked = 0;
-    BZERO(GC_leaked, n_leaked * sizeof(ptr_t));
+    BCOPY(mctx->_leaked, leaked, n_leaked * sizeof(ptr_t));
+    mctx->_n_leaked = 0;
+    BZERO(mctx->_leaked, n_leaked * sizeof(ptr_t));
   }
 #  endif
   UNLOCK();
 
-  if (GC_debugging_started) {
+  if (mctx->_debugging_started) {
     GC_print_all_smashed();
   } else {
     have_errors = FALSE;
@@ -337,8 +337,8 @@ GC_add_leaked(struct mgc_arena *mctx, ptr_t leaked)
     return;
 
   GC_SET_HAVE_ERRORS();
-  if (GC_n_leaked < MAX_LEAKED) {
-    GC_leaked[GC_n_leaked++] = leaked;
+  if (mctx->_n_leaked < MAX_LEAKED) {
+    mctx->_leaked[mctx->_n_leaked++] = leaked;
     /* Make sure it is not reclaimed this cycle. */
     GC_set_mark_bit_ctx(mctx, leaked);
   }
@@ -386,7 +386,7 @@ GC_reclaim_generic(struct mgc_arena *mctx, struct hblk *hbp, hdr *hhdr, size_t s
   GC_ASSERT(I_HOLD_LOCK());
   GC_ASSERT(GC_find_header(mctx, hbp) == hhdr);
   /* else */ {
-    if (init || GC_debugging_started) {
+    if (init || mctx->_debugging_started) {
       result = GC_reclaim_clear(mctx, hbp, hhdr, sz, list, pcount);
     } else {
 #ifndef AO_HAVE_load
@@ -413,17 +413,17 @@ GC_reclaim_small_nonempty_block(struct mgc_arena *mctx, struct hblk *hbp, size_t
 
   GC_ASSERT(I_HOLD_LOCK());
   hhdr = HDR(hbp);
-  hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
+  hhdr->hb_last_reclaimed = (unsigned short)mctx->gc_no;
   if (report_if_found) {
 #ifndef NO_FIND_LEAK
     GC_reclaim_check(mctx, hbp, hhdr, sz);
 #endif
   } else {
-    struct obj_kind *ok = &GC_obj_kinds[hhdr->hb_obj_kind];
+    struct obj_kind *ok = &mctx->obj_kinds[hhdr->hb_obj_kind];
     void **flh = &ok->ok_freelist[BYTES_TO_GRANULES(sz)];
 
     *flh = GC_reclaim_generic(mctx, hbp, hhdr, sz, ok->ok_init, (ptr_t)(*flh),
-                              (/* unsigned */ word *)&GC_bytes_found);
+                              (/* unsigned */ word *)&mctx->_bytes_found);
   }
 }
 
@@ -445,7 +445,7 @@ GC_reclaim_block(struct mgc_arena *mctx, struct hblk *hbp,
 
   GC_ASSERT(I_HOLD_LOCK());
   hhdr = HDR(hbp);
-  ok = &GC_obj_kinds[hhdr->hb_obj_kind];
+  ok = &mctx->obj_kinds[hhdr->hb_obj_kind];
 #ifdef AO_HAVE_load
   /* Atomic access is used to avoid racing with `GC_realloc`. */
   sz = AO_load((volatile AO_t *)&hhdr->hb_sz);
@@ -467,17 +467,17 @@ GC_reclaim_block(struct mgc_arena *mctx, struct hblk *hbp,
       } else {
         GC_ASSERT(hbp == hhdr->hb_block);
         if (sz > HBLKSIZE) {
-          GC_large_allocd_bytes -= HBLKSIZE * OBJ_SZ_TO_BLOCKS(sz);
+          mctx->_large_allocd_bytes -= HBLKSIZE * OBJ_SZ_TO_BLOCKS(sz);
         }
-        GC_bytes_found += (GC_signed_word)sz;
+        mctx->_bytes_found += (GC_signed_word)sz;
         GC_freehblk(mctx, hbp);
         FREE_PROFILER_HOOK(hbp);
       }
     } else {
       if (IS_PTRFREE_SAFE(hhdr)) {
-        GC_atomic_in_use += sz;
+        mctx->_atomic_in_use += sz;
       } else {
-        GC_composite_in_use += sz;
+        mctx->_composite_in_use += sz;
       }
     }
   } else {
@@ -506,7 +506,7 @@ GC_reclaim_block(struct mgc_arena *mctx, struct hblk *hbp,
       GC_reclaim_small_nonempty_block(mctx, hbp, sz, TRUE /* `report_if_found` */);
     } else if (empty) {
       /* else */ {
-        GC_bytes_found += (GC_signed_word)HBLKSIZE;
+        mctx->_bytes_found += (GC_signed_word)HBLKSIZE;
         GC_freehblk(mctx, hbp);
         FREE_PROFILER_HOOK(hbp);
       }
@@ -528,9 +528,9 @@ GC_reclaim_block(struct mgc_arena *mctx, struct hblk *hbp,
      * avoids some silly lock contention in `GC_malloc_many()`.
      */
     if (IS_PTRFREE_SAFE(hhdr)) {
-      GC_atomic_in_use += (word)sz * hhdr->hb_n_marks;
+      mctx->_atomic_in_use += (word)sz * hhdr->hb_n_marks;
     } else {
-      GC_composite_in_use += (word)sz * hhdr->hb_n_marks;
+      mctx->_composite_in_use += (word)sz * hhdr->hb_n_marks;
     }
   }
 }
@@ -561,13 +561,13 @@ GC_start_reclaim(struct mgc_arena *mctx, GC_bool report_if_found)
 
   GC_ASSERT(I_HOLD_LOCK());
   /* Reset in-use counters.  `GC_reclaim_block` recomputes them. */
-  GC_composite_in_use = 0;
-  GC_atomic_in_use = 0;
+  mctx->_composite_in_use = 0;
+  mctx->_atomic_in_use = 0;
 
   /* Clear reclaim- and free-lists. */
-  for (kind = 0; kind < (int)GC_n_kinds; kind++) {
-    struct hblk **rlist = GC_obj_kinds[kind].ok_reclaim_list;
-    GC_bool should_clobber = GC_obj_kinds[kind].ok_descriptor != 0;
+  for (kind = 0; kind < (int)mctx->n_kinds; kind++) {
+    struct hblk **rlist = mctx->obj_kinds[kind].ok_reclaim_list;
+    GC_bool should_clobber = mctx->obj_kinds[kind].ok_descriptor != 0;
 
     if (NULL == rlist) {
       /* Means this object kind is not used. */
@@ -576,9 +576,9 @@ GC_start_reclaim(struct mgc_arena *mctx, GC_bool report_if_found)
 
     if (!report_if_found) {
       void **fop;
-      void **lim = &GC_obj_kinds[kind].ok_freelist[MAXOBJGRANULES + 1];
+      void **lim = &mctx->obj_kinds[kind].ok_freelist[MAXOBJGRANULES + 1];
 
-      for (fop = GC_obj_kinds[kind].ok_freelist;
+      for (fop = mctx->obj_kinds[kind].ok_freelist;
            ADDR_LT((ptr_t)fop, (ptr_t)lim); fop++) {
         if (*fop != NULL) {
           if (should_clobber) {
@@ -612,7 +612,7 @@ GC_INNER void
 GC_continue_reclaim(struct mgc_arena *mctx, size_t lg, int kind)
 {
   struct hblk *hbp;
-  struct obj_kind *ok = &GC_obj_kinds[kind];
+  struct obj_kind *ok = &mctx->obj_kinds[kind];
   struct hblk **rlh = ok->ok_reclaim_list;
   void **flh;
 
@@ -652,8 +652,8 @@ GC_reclaim_all(struct mgc_arena *mctx, GC_stop_func stop_func, GC_bool ignore_ol
 #endif
   GC_ASSERT(I_HOLD_LOCK());
 
-  for (kind = 0; kind < (int)GC_n_kinds; kind++) {
-    rlp = GC_obj_kinds[kind].ok_reclaim_list;
+  for (kind = 0; kind < (int)mctx->n_kinds; kind++) {
+    rlp = mctx->obj_kinds[kind].ok_reclaim_list;
     if (NULL == rlp)
       continue;
 
@@ -664,7 +664,7 @@ GC_reclaim_all(struct mgc_arena *mctx, GC_stop_func stop_func, GC_bool ignore_ol
         }
         hhdr = HDR(hbp);
         *rlh = hhdr->hb_next;
-        if (!ignore_old || (word)hhdr->hb_last_reclaimed == GC_gc_no - 1) {
+        if (!ignore_old || (word)hhdr->hb_last_reclaimed == mctx->gc_no - 1) {
           /*
            * It is likely we will need it this time, too.  It has been
            * touched recently, so this should not trigger paging.

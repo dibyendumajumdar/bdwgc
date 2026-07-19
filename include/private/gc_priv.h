@@ -562,7 +562,7 @@ EXTERN_C_BEGIN
 
 /* Stop and restart mutator threads. */
 /* Just do a sanity check: we are not inside `GC_do_blocking()`. */
-#  define STOP_WORLD() GC_ASSERT(GC_blocked_sp == NULL)
+#  define STOP_WORLD() GC_ASSERT(mctx->_blocked_sp == NULL)
 #  define START_WORLD()
 
 #if defined(HAS_WIN32_THREADS_DISCOVERY) && !defined(SMALL_CONFIG) && defined(GC_BUILD)
@@ -1204,707 +1204,10 @@ struct load_segment_s {
  * The main fields should precede any conditionally included fields, where
  * possible.
  */
-struct _GC_arrays {
-#define GC_heapsize GC_arrays._heapsize
-  word _heapsize; /*< heap size in bytes (value never goes down) */
+/* minigc: the former struct _GC_arrays fields now live directly in
+   struct mgc_arena (gc_arena.h); all access is explicit via mctx. */
 
-#define GC_requested_heapsize GC_arrays._requested_heapsize
-  word _requested_heapsize; /*< heap size due to explicit expansion */
 
-#ifndef NO_WARN_HEAP_GROW_WHEN_GC_DISABLED
-#  define GC_heapsize_on_gc_disable GC_arrays._heapsize_on_gc_disable
-  word _heapsize_on_gc_disable;
-#endif
-
-#define GC_heapsize_at_forced_unmap GC_arrays._heapsize_at_forced_unmap
-  word _heapsize_at_forced_unmap; /*< accessed with the allocator lock held */
-
-#define GC_last_heap_addr GC_arrays._last_heap_addr
-  word _last_heap_addr;
-
-  /*
-   * Total bytes contained in blocks on the free list of large objects.
-   * (A large object is the one that occupies a block of at least
-   * two `HBLKSIZE`.)
-   */
-#define GC_large_free_bytes GC_arrays._large_free_bytes
-  word _large_free_bytes;
-
-  /* Total number of bytes in allocated large objects blocks. */
-#define GC_large_allocd_bytes GC_arrays._large_allocd_bytes
-  word _large_allocd_bytes;
-
-  /*
-   * Maximum number of bytes that were ever allocated in large object blocks.
-   * This is used to help decide when it is safe to split up a large block.
-   */
-#define GC_max_large_allocd_bytes GC_arrays._max_large_allocd_bytes
-  word _max_large_allocd_bytes;
-
-  /* Number of bytes allocated before this collection cycle. */
-#define GC_bytes_allocd_before_gc GC_arrays._bytes_allocd_before_gc
-  word _bytes_allocd_before_gc;
-
-#define GC_our_mem_bytes GC_arrays._our_mem_bytes
-  word _our_mem_bytes;
-
-  /* Number of bytes allocated during this collection cycle. */
-#define GC_bytes_allocd GC_arrays._bytes_allocd
-  word _bytes_allocd;
-
-  /*
-   * Number of black-listed bytes dropped during GC cycle as a result
-   * of repeated scanning during allocation attempts.  These are treated
-   * largely as allocated, even though they are not useful to the client.
-   */
-#define GC_bytes_dropped GC_arrays._bytes_dropped
-  word _bytes_dropped;
-
-  /*
-   * Approximate number of bytes in objects (and headers) that became
-   * ready for finalization in the last collection.
-   */
-#define GC_bytes_finalized GC_arrays._bytes_finalized
-  word _bytes_finalized;
-
-  /*
-   * Number of explicitly deallocated bytes of memory since last
-   * collection.
-   */
-#define GC_bytes_freed GC_arrays._bytes_freed
-  word _bytes_freed;
-
-  /*
-   * Bytes of memory explicitly deallocated while finalizers were running.
-   * Used to approximate size of memory explicitly deallocated by finalizers.
-   */
-#define GC_finalizer_bytes_freed GC_arrays._finalizer_bytes_freed
-  word _finalizer_bytes_freed;
-
-  /*
-   * Pointer to the first (lowest address) `bottom_index` entity;
-   * assumes the allocator lock is held.
-   */
-#define GC_all_bottom_indices GC_arrays._all_bottom_indices
-  bottom_index *_all_bottom_indices;
-
-  /*
-   * Pointer to the last (highest address) `bottom_index` entity;
-   * assumes the allocator lock is held.
-   */
-#define GC_all_bottom_indices_end GC_arrays._all_bottom_indices_end
-  bottom_index *_all_bottom_indices_end;
-
-#define GC_scratch_free_ptr GC_arrays._scratch_free_ptr
-  ptr_t _scratch_free_ptr;
-
-#define GC_hdr_free_list GC_arrays._hdr_free_list
-  hdr *_hdr_free_list;
-
-#define GC_scratch_end_addr GC_arrays._scratch_end_addr
-  word _scratch_end_addr; /*< the end point of the current scratch area */
-
-#if defined(USE_PROC_FOR_LIBRARIES) && !defined(LINUX) || defined(IRIX5)
-#  define USE_SCRATCH_LAST_END_PTR
-  /*
-   * The address of the end point of the last obtained scratch area.
-   * Used by `GC_register_dynamic_libraries()`.
-   */
-#  define GC_scratch_last_end_addr GC_arrays._scratch_last_end_addr
-  word _scratch_last_end_addr;
-#endif
-
-#if defined(GC_ASSERTIONS) || defined(MAKE_BACK_GRAPH) || defined(INCLUDE_LINUX_THREAD_DESCR) || (defined(KEEP_BACK_PTRS) && ALIGNMENT == 1)
-#  define SET_REAL_HEAP_BOUNDS
-
-  /*
-   * Similar to `GC_least_plausible_heap_addr` and
-   * `GC_greatest_plausible_heap_addr` but do not include future
-   * (potential) heap expansion.  Both variables are zero initially.
-   */
-#  define GC_least_real_heap_addr GC_arrays._least_real_heap_addr
-#  define GC_greatest_real_heap_addr GC_arrays._greatest_real_heap_addr
-  word _least_real_heap_addr;
-  word _greatest_real_heap_addr;
-#endif
-
-#define GC_used_heap_size_after_full GC_arrays._used_heap_size_after_full
-  word _used_heap_size_after_full;
-
-  /* Number of explicitly managed bytes of storage at last collection. */
-#define GC_non_gc_bytes_at_gc GC_arrays._non_gc_bytes_at_gc
-  word _non_gc_bytes_at_gc;
-
-#ifndef NO_BLACK_LISTING
-  /*
-   * Average number of bytes between black-listed blocks.  Approximate.
-   * Counts only blocks that are "stack black-listed", i.e. that are
-   * problematic in the interior of an object.
-   */
-#  define GC_black_list_spacing GC_arrays._black_list_spacing
-  word _black_list_spacing;
-#endif
-
-#if !defined(ALWAYS_SMALL_CLEAR_STACK) && !defined(STACK_NOT_SCANNED) && !defined(THREADS)
-#  define GC_bytes_allocd_at_reset GC_arrays._bytes_allocd_at_reset
-  word _bytes_allocd_at_reset;
-
-  /* `GC_gc_no` value when we last did this, plus one.  Zero initially. */
-#  define GC_stack_last_cleared_p1 GC_arrays._stack_last_cleared_p1
-  word _stack_last_cleared_p1;
-#endif
-
-  /* The number of extra calls to `GC_mark_some` that we have made. */
-#define GC_mark_deficit GC_arrays._mark_deficit
-  size_t _mark_deficit;
-
-/* Number of attempts at finishing collection within `GC_time_limit`. */
-#define GC_n_attempts GC_arrays._n_attempts
-  int _n_attempts;
-
-#define GC_n_partial_gcs GC_arrays._n_partial_gcs
-  int _n_partial_gcs;
-
-#ifndef NO_BLACK_LISTING
-  /*
-   * Counter of the cases when found block by `GC_allochblk_nth` is
-   * black-listed completely.
-   */
-#  define GC_drop_blacklisted_count GC_arrays._drop_blacklisted_count
-  unsigned _drop_blacklisted_count;
-
-  /* Number of warnings suppressed so far. */
-#  define GC_large_alloc_warn_suppressed GC_arrays._large_alloc_warn_suppressed
-  long _large_alloc_warn_suppressed;
-
-  /* Non-stack false references seen at last full collection. */
-#  define GC_old_normal_bl GC_arrays._old_normal_bl
-  word *_old_normal_bl;
-  /* Non-stack false references seen since last full collection. */
-#  define GC_incomplete_normal_bl GC_arrays._incomplete_normal_bl
-  word *_incomplete_normal_bl;
-
-#  define GC_old_stack_bl GC_arrays._old_stack_bl
-#  define GC_incomplete_stack_bl GC_arrays._incomplete_stack_bl
-  word *_old_stack_bl;
-  word *_incomplete_stack_bl;
-#endif
-
-  /* The limits of stack for `GC_mark_some()` and friends. */
-#define GC_mark_stack GC_arrays._mark_stack
-#define GC_mark_stack_limit GC_arrays._mark_stack_limit
-  mse *_mark_stack;
-  mse *_mark_stack_limit;
-
-  /*
-   * All ranges between `GC_mark_stack` (incl.) and `GC_mark_stack_top`
-   * (incl.) still need to be marked from.
-   */
-#define GC_mark_stack_top GC_arrays._mark_stack_top
-  mse *_mark_stack_top;
-
-#if defined(USE_WINALLOC) && !defined(REDIRECT_MALLOC)
-#  define GC_malloc_heap_l GC_arrays._malloc_heap_l
-  struct GC_malloc_heap_list *_malloc_heap_l;
-#endif
-
-
-
-
-#ifdef UFFDWP_VDB
-  /* The number of heap sections already registered with `userfaultfd`. */
-#  define GC_uffdwp_registered_sects GC_arrays._uffdwp_registered_sects
-  size_t _uffdwp_registered_sects;
-#endif
-
-
-#ifdef DYNAMIC_POINTER_MASK
-  /*
-   * Both mask and shift are zeros by default; if mask is zero, then
-   * correct it to ~0 at the collector initialization.
-   */
-#  define GC_pointer_mask GC_arrays._pointer_mask
-#  define GC_pointer_shift GC_arrays._pointer_shift
-  word _pointer_mask;
-  unsigned char _pointer_shift;
-#endif
-
-/*
- * The variables to minimize the level of recursion when a client
- * finalizer allocates memory.
- */
-#    define GC_finalizer_nested GC_arrays._finalizer_nested
-#    define GC_finalizer_skipped GC_arrays._finalizer_skipped
-  unsigned char _finalizer_nested;
-  unsigned short _finalizer_skipped;
-
-  /* Has `GC_init()` been run? */
-#define GC_is_initialized GC_arrays._is_initialized
-  GC_bool _is_initialized;
-
-  /*
-   * Do we need a larger mark stack?  May be set by client-supplied
-   * mark routines.
-   */
-#define GC_mark_stack_too_small GC_arrays._mark_stack_too_small
-  GC_bool _mark_stack_too_small;
-
-  /* Are there collectible marked objects in the heap? */
-#define GC_objects_are_marked GC_arrays._objects_are_marked
-  GC_bool _objects_are_marked;
-
-#define GC_is_full_gc GC_arrays._is_full_gc
-  GC_bool _is_full_gc;
-
-#  define GC_incremental FALSE
-
-
-#ifndef NO_MANUAL_VDB
-  /*
-   * The incremental collection is in the manual VDB mode.
-   * Assumes `GC_incremental` is `TRUE`.  Should not be modified once
-   * `GC_incremental` is set to `TRUE`.
-   */
-#  define GC_manual_vdb GC_arrays._manual_vdb
-  GC_bool _manual_vdb;
-#endif
-
-  /* Avoid the work if unreachable finalizable objects are not used. */
-  /* TODO: Turn this variable into a counter. */
-#  define GC_need_unreachable_finalization GC_arrays._need_unreachable_finalization
-  GC_bool _need_unreachable_finalization;
-
-
-#  define GC_debugging_initialized GC_debugging_started
-  /* `GC_debug_malloc()` has been called, once at least. */
-#  define GC_debugging_started GC_arrays._debugging_started
-  GC_bool _debugging_started;
-
-#  define GC_have_errors GC_arrays._have_errors
-#  ifdef AO_HAVE_store
-  volatile AO_t _have_errors;
-#  else
-  GC_bool _have_errors;
-#  endif
-
-#define GC_explicit_typing_initialized GC_arrays._explicit_typing_initialized
-#ifdef AO_HAVE_load_acquire
-  volatile AO_t _explicit_typing_initialized;
-#else
-  GC_bool _explicit_typing_initialized;
-#endif
-
-  /* Indicate whether a full collection due to heap growth is needed. */
-#define GC_need_full_gc GC_arrays._need_full_gc
-  GC_bool _need_full_gc;
-
-#ifndef NO_CLOCK
-  /*
-   * Do performance measurements if set to true (e.g., accumulation of the
-   * total time of full collections).
-   */
-#  define GC_measure_performance GC_arrays._measure_performance
-  GC_bool _measure_performance;
-
-  /*
-   * Variables for world-stop average delay time statistic computation.
-   * `GC_world_stopped_total_divisor` is incremented every world stop and
-   * halved when reached its maximum (or upon `GC_world_stopped_total_time`
-   * overflow).  In milliseconds.
-   */
-  /* TODO: Store the nanosecond part. */
-#  define GC_world_stopped_total_time GC_arrays._world_stopped_total_time
-#  define GC_world_stopped_total_divisor GC_arrays._world_stopped_total_divisor
-  unsigned _world_stopped_total_time;
-  unsigned _world_stopped_total_divisor;
-#endif
-
-#ifndef NO_FIND_LEAK
-#  define GC_n_leaked GC_arrays._n_leaked
-  unsigned _n_leaked;
-#endif
-#  define GC_n_smashed GC_arrays._n_smashed
-  unsigned _n_smashed;
-
-  /* Number of bytes in the accessible composite objects. */
-#define GC_composite_in_use GC_arrays._composite_in_use
-  word _composite_in_use;
-
-  /* Number of bytes in the accessible atomic objects. */
-#define GC_atomic_in_use GC_arrays._atomic_in_use
-  word _atomic_in_use;
-
-  /* GC number of latest successful `GC_expand_hp_inner()` call. */
-#define GC_last_heap_growth_gc_no GC_arrays._last_heap_growth_gc_no
-  word _last_heap_growth_gc_no;
-
-  /*
-   * Number of bytes of memory reclaimed minus the number of bytes originally
-   * on free lists that we had to drop.  Protected by the allocator lock.
-   */
-#define GC_bytes_found GC_arrays._bytes_found
-  GC_signed_word _bytes_found;
-
-#ifndef GC_GET_HEAP_USAGE_NOT_NEEDED
-  /*
-   * Number of bytes reclaimed before this collection cycle; used for
-   * statistics only.
-   */
-#  define GC_reclaimed_bytes_before_gc GC_arrays._reclaimed_bytes_before_gc
-  word _reclaimed_bytes_before_gc;
-#endif
-
-#ifdef USE_MUNMAP
-#  define GC_unmapped_bytes GC_arrays._unmapped_bytes
-  word _unmapped_bytes;
-#else
-#  define GC_unmapped_bytes 0
-#endif
-
-#if defined(COUNT_UNMAPPED_REGIONS) && defined(USE_MUNMAP)
-#  define GC_num_unmapped_regions GC_arrays._num_unmapped_regions
-  GC_signed_word _num_unmapped_regions;
-#else
-#  define GC_num_unmapped_regions 0
-#endif
-
-#define GC_all_nils GC_arrays._all_nils
-  bottom_index *_all_nils;
-
-#define GC_scan_ptr GC_arrays._scan_ptr
-  struct hblk *_scan_ptr;
-
-
-  /* Note: `NULL` value means we are not inside `GC_do_blocking()` call. */
-#  define GC_blocked_sp GC_arrays._blocked_sp
-  ptr_t _blocked_sp;
-
-
-  /*
-   * Points to the "frame" data held in stack by the innermost
-   * `GC_call_with_gc_active()`.  `NULL` if no such "frame" active.
-   */
-#  define GC_traced_stack_sect GC_arrays._traced_stack_sect
-  struct GC_traced_stack_sect_s *_traced_stack_sect;
-
-
-#ifdef ENABLE_TRACE
-#  define GC_trace_ptr GC_arrays._trace_ptr
-  ptr_t _trace_ptr;
-#endif
-
-#if !defined(ALWAYS_SMALL_CLEAR_STACK) && !defined(STACK_NOT_SCANNED) && !defined(THREADS)
-  /*
-   * Coolest stack pointer value from which we have already cleared
-   * the stack.
-   */
-#  define GC_min_sp GC_arrays._min_sp
-  ptr_t _min_sp;
-
-  /*
-   * The "hottest" stack pointer value we have seen recently.
-   * Degrades over time.
-   */
-#  define GC_high_water GC_arrays._high_water
-  ptr_t _high_water;
-#endif
-
-/* minigc: the noop sinks are anti-optimization devices, not collector
-   state; they are process-wide globals in mark.c. */
-
-  /* Saved number of disappearing links for stats printing. */
-#  define GC_old_dl_entries GC_arrays._old_dl_entries
-  size_t _old_dl_entries;
-#  ifndef GC_LONG_REFS_NOT_NEEDED
-#    define GC_old_ll_entries GC_arrays._old_ll_entries
-  size_t _old_ll_entries;
-#  endif
-
-#define GC_mark_stack_size GC_arrays._mark_stack_size
-  size_t _mark_stack_size;
-
-#define GC_mark_state GC_arrays._mark_state
-  mark_state_t _mark_state; /*< initialized to `MS_NONE` (0) */
-
-#define GC_capacity_heap_sects GC_arrays._capacity_heap_sects
-  size_t _capacity_heap_sects;
-
-#define GC_n_heap_sects GC_arrays._n_heap_sects
-  size_t _n_heap_sects; /*< number of separately added heap sections */
-
-#ifdef ANY_MSWIN
-#  define GC_n_heap_bases GC_arrays._n_heap_bases
-  size_t _n_heap_bases; /*< see `GC_heap_bases[]` */
-#endif
-
-
-
-#ifdef NEED_PROC_MAPS
-#  define GC_maps_buf GC_arrays._maps_buf
-#  define GC_maps_buf_sz_m1 GC_arrays._maps_buf_sz_m1
-  char *_maps_buf;
-  size_t _maps_buf_sz_m1;
-#endif
-
-#define GC_fo_entries GC_arrays._fo_entries
-  size_t _fo_entries;
-
-
-#  define GC_last_finalizer_notification GC_arrays._last_finalizer_notification
-#  define GC_dl_hashtbl GC_arrays._dl_hashtbl
-#  define GC_fnlz_roots GC_arrays._fnlz_roots
-#  define GC_log_fo_table_size GC_arrays._log_fo_table_size
-  word _last_finalizer_notification;
-#  ifndef GC_LONG_REFS_NOT_NEEDED
-#    define GC_ll_hashtbl GC_arrays._ll_hashtbl
-  struct dl_hashtbl_s _ll_hashtbl;
-#  endif
-  struct dl_hashtbl_s _dl_hashtbl;
-  struct fnlz_roots_s _fnlz_roots;
-  unsigned _log_fo_table_size;
-
-#  ifndef GC_TOGGLE_REFS_NOT_NEEDED
-#    define GC_toggleref_arr GC_arrays._toggleref_arr
-#    define GC_toggleref_array_size GC_arrays._toggleref_array_size
-#    define GC_toggleref_array_capacity GC_arrays._toggleref_array_capacity
-  union toggle_ref_u *_toggleref_arr;
-  size_t _toggleref_array_size;
-  size_t _toggleref_array_capacity;
-#  endif
-
-#ifdef TRACE_BUF
-#  define GC_trace_buf_pos GC_arrays._trace_buf_pos
-  size_t _trace_buf_pos; /*< an index in the circular buffer */
-#endif
-
-
-  /*
-   * How many consecutive collection/expansion failures?
-   * Reset by `GC_allochblk()`.
-   */
-#define GC_alloc_fail_count GC_arrays._alloc_fail_count
-  unsigned _alloc_fail_count;
-
-
-#ifndef NO_CLOCK
-#  define GC_full_gc_total_time GC_arrays._full_gc_total_time
-#  define GC_stopped_mark_total_time GC_arrays._stopped_mark_total_time
-#  define GC_full_gc_total_ns_frac GC_arrays._full_gc_total_ns_frac
-#  define GC_stopped_mark_total_ns_frac GC_arrays._stopped_mark_total_ns_frac
-  unsigned long _full_gc_total_time; /*< in ms, may wrap */
-  unsigned long _stopped_mark_total_time;
-  unsigned32 _full_gc_total_ns_frac; /*< fraction of 1 ms */
-  unsigned32 _stopped_mark_total_ns_frac;
-#endif
-
-#ifdef HAS_WIN32_THREADS_DISCOVERY
-  /*
-   * The largest index in `dll_thread_table` that was ever used plus one;
-   * zero if `GC_win32_dll_threads` is false.
-   */
-#  define GC_max_thread_index_p1 GC_arrays._max_thread_index_p1
-  volatile LONG _max_thread_index_p1;
-#endif
-
-  /* Total size of registered root sections. */
-#define GC_root_size GC_arrays._root_size
-  word _root_size;
-
-  /* `GC_static_roots[0..n_root_sets-1]` contains the valid root sets. */
-#define n_root_sets GC_arrays._n_root_sets
-  size_t _n_root_sets;
-
-
-#define GC_excl_table_entries GC_arrays._excl_table_entries
-  size_t _excl_table_entries; /*< number of entries in use */
-
-#define GC_ed_size GC_arrays._ed_size
-  size_t _ed_size; /*< current size of above arrays */
-
-#define GC_avail_descr GC_arrays._avail_descr
-  size_t _avail_descr; /*< next available slot */
-
-
-  /* Points to array of extended descriptors. */
-#define GC_ext_descriptors GC_arrays._ext_descriptors
-  typed_ext_descr_t *_ext_descriptors;
-
-  /*
-   * Table of user-defined mark procedures.  There is a small number
-   * of these, which can be referenced by `DS_PROC` mark descriptors.
-   * See `gc_mark.h` file.
-   */
-#define GC_mark_procs GC_arrays._mark_procs
-  GC_mark_proc _mark_procs[GC_MAX_MARK_PROCS];
-
-  /*
-   * `GC_valid_offsets[i]` implies
-   * `GC_modws_valid_offsets[i % sizeof(ptr_t)]`.
-   */
-#define GC_modws_valid_offsets GC_arrays._modws_valid_offsets
-  char _modws_valid_offsets[sizeof(ptr_t)];
-
-
-#ifdef GC_READ_ENV_FILE
-  /*
-   * The contents of the `.gc.env` file with CR and LF replaced to '\0'.
-   * `NULL` if the file is missing or empty.  Otherwise, always ends
-   * with '\0' (designating the end of the file).
-   */
-#  define GC_envfile_content GC_arrays._envfile_content
-  char *_envfile_content;
-
-  /* Length of `GC_envfile_content` (if non-`NULL`). */
-#  define GC_envfile_length GC_arrays._envfile_length
-  size_t _envfile_length;
-#endif
-
-#ifndef NO_CLOCK
-  /* Time at which we stopped world.  Used only by `GC_timeout_stop_func()`. */
-#  define GC_start_time GC_arrays._start_time
-  CLOCK_TYPE _start_time;
-#endif
-
-#ifndef ANY_MSWIN
-  /*
-   * The hash table header.  Used only to check whether a range
-   * is already present.
-   */
-#  define GC_root_index GC_arrays._root_index
-  struct roots *_root_index[RT_SIZE];
-#endif
-
-#ifndef NO_FIND_LEAK
-#  define GC_leaked GC_arrays._leaked
-  ptr_t _leaked[MAX_LEAKED];
-#endif
-
-  /*
-   * List of smashed (clobbered) locations.  We defer printing these,
-   * since we cannot always print them nicely with the allocator lock held.
-   * We put them here instead of in `GC_arrays`, since it may be useful to
-   * be able to look at them with the debugger.
-   */
-#  define GC_smashed GC_arrays._smashed
-  ptr_t _smashed[MAX_SMASHED];
-
-#if defined(SAVE_CALL_CHAIN) && !defined(DONT_SAVE_TO_LAST_STACK) && (!defined(REDIRECT_MALLOC) || !defined(GC_HAVE_BUILTIN_BACKTRACE))
-  /*
-   * Stack at last garbage collection.  Useful for debugging mysterious
-   * object disappearances.  In the multi-threaded case, we currently only
-   * save the calling stack.  Not supported in case of `malloc` redirection
-   * because `backtrace()` may call `malloc()`.
-   */
-  struct callinfo _last_stack[NFRAMES];
-#  define SAVE_CALLERS_TO_LAST_STACK() GC_save_callers(mctx, GC_arrays._last_stack)
-#else
-#  define SAVE_CALLERS_TO_LAST_STACK() (void)0
-#endif
-
-  /* Free list for `NORMAL` objects. */
-#define GC_objfreelist GC_arrays._objfreelist
-  void *_objfreelist[MAXOBJGRANULES + 1];
-
-  /* Free list for atomic objects. */
-#define GC_aobjfreelist GC_arrays._aobjfreelist
-  void *_aobjfreelist[MAXOBJGRANULES + 1];
-
-  /*
-   * Uncollectible but traced objects.  Objects on this and `_auobjfreelist`
-   * are always marked, except during garbage collections.
-   */
-#define GC_uobjfreelist GC_arrays._uobjfreelist
-  void *_uobjfreelist[MAXOBJGRANULES + 1];
-
-#ifdef GC_ATOMIC_UNCOLLECTABLE
-  /* Atomic uncollectible but traced objects. */
-#  define GC_auobjfreelist GC_arrays._auobjfreelist
-  void *_auobjfreelist[MAXOBJGRANULES + 1];
-#endif
-
-  /*
-   * Number of granules to allocate when asked for a certain number of bytes
-   * (plus `EXTRA_BYTES`).  Should be accessed with the allocator lock held.
-   */
-#define GC_size_map GC_arrays._size_map
-  size_t _size_map[MAXOBJBYTES + 1];
-
-#ifndef MARK_BIT_PER_OBJ
-  /*
-   * If the element is not `NULL`, then it points to a map of valid object
-   * addresses.  `GC_obj_map[lg][i]` is `i % lg`.  This is now used purely
-   * to replace a division in the marker by a table lookup.
-   * `GC_obj_map[0]` is used for large objects and contains all nonzero
-   * entries.  This gets us out of the marker fast path without an extra test.
-   */
-#  define GC_obj_map GC_arrays._obj_map
-  hb_map_entry_t *_obj_map[MAXOBJGRANULES + 1];
-
-#  define OBJ_MAP_LEN BYTES_TO_GRANULES(HBLKSIZE)
-#endif
-
-#define VALID_OFFSET_SZ HBLKSIZE
-  /*
-   * A nonzero `GC_valid_offsets[i]` means `i` is registered as
-   * a displacement.
-   */
-#define GC_valid_offsets GC_arrays._valid_offsets
-  char _valid_offsets[VALID_OFFSET_SZ];
-
-
-
-  /* Heap segments potentially containing client objects. */
-#define GC_heap_sects GC_arrays._heap_sects
-  struct HeapSect *_heap_sects;
-
-
-#ifdef ANY_MSWIN
-  /* Start address of memory regions obtained from OS. */
-#  define GC_heap_bases GC_arrays._heap_bases
-  ptr_t _heap_bases[MAX_HEAP_SECTS];
-#endif
-
-
-#define GC_static_roots GC_arrays._static_roots
-  struct roots _static_roots[MAX_ROOT_SETS];
-
-  /* Array of exclusions, ascending address order. */
-#define GC_excl_table GC_arrays._excl_table
-  struct exclusion _excl_table[MAX_EXCLUSIONS];
-
-  /*
-   * The block header index.  Each entry points to a `bottom_index` entity.
-   * On a 32-bit machine, it points to the index for a set of the high-order
-   * bits equal to the index.  For longer addresses, we hash the high-order
-   * bits to compute the index in `GC_top_index`, and each entry points to
-   * a hash chain.  The last entry in each chain is `GC_all_nils`.
-   */
-#define GC_top_index GC_arrays._top_index
-  bottom_index *_top_index[TOP_SZ];
-
-#if defined(DYNAMIC_LOADING) && !defined(ANY_MSWIN) && !defined(USE_PROC_FOR_LIBRARIES) && defined(HAVE_DL_ITERATE_PHDR)
-/*
- * Instead of registering `PT_LOAD` sections directly, we keep them in
- * a temporary list, and filter them by excluding `PT_GNU_RELRO` segments.
- * Processing `PT_GNU_RELRO` sections with `GC_exclude_static_roots` instead
- * would be superficially cleaner.  But it runs into trouble if a client
- * registers an overlapping segment, which unfortunately seems quite
- * possible.
- */
-#  define GC_n_load_segs GC_arrays._n_load_segs
-#  define GC_load_segs_overflow_warned GC_arrays._load_segs_overflow_warned
-#  define GC_load_segs GC_arrays._load_segs
-  size_t _n_load_segs;
-  GC_bool _load_segs_overflow_warned;
-  struct load_segment_s _load_segs[MAX_LOAD_SEGS];
-#endif
-
-
-};
-
-/* minigc: GC_arrays is now a field of struct mgc_arena (gc_arena.h). */
-#define beginGC_arrays ((ptr_t)(&GC_arrays))
-#define endGC_arrays (beginGC_arrays + sizeof(GC_arrays))
 
 /* Object kinds. */
 #ifndef MAXOBJKINDS
@@ -1942,8 +1245,6 @@ struct obj_kind {
 #  define OK_DISCLAIM_INITZ /*< empty */
 }; /* minigc: GC_obj_kinds is now a field of struct mgc_arena. */
 
-#define beginGC_obj_kinds ((ptr_t)(&GC_obj_kinds[0]))
-#define endGC_obj_kinds (beginGC_obj_kinds + sizeof(GC_obj_kinds))
 
 /* The predefined kinds. */
 #define PTRFREE GC_I_PTRFREE
@@ -1958,7 +1259,6 @@ struct obj_kind {
 #  define GC_N_KINDS_INITIAL_VALUE 3
 #endif
 
-GC_EXTERN unsigned GC_n_kinds;
 
 /* May mean the allocation granularity size, not page size. */
 GC_EXTERN size_t GC_page_size;
@@ -2331,7 +1631,7 @@ void GC_add_trace_entry(struct mgc_arena *mctx, const char *caller_fn_name, ptr_
  * the block due to a false reference.  But not using the block risks
  * unreasonable immediate heap growth.
  */
-#  define BL_LIMIT GC_black_list_spacing
+#  define BL_LIMIT mctx->_black_list_spacing
 
 /*
  * The interval between unsuppressed warnings about repeated allocation
@@ -2643,16 +1943,16 @@ GC_EXTERN GC_bool GC_findleak_delay_free;
 #endif /* !NO_FIND_LEAK */
 
 #if   defined(AO_HAVE_store)
-#  define GC_SET_HAVE_ERRORS() AO_store(&GC_have_errors, (AO_t)TRUE)
-#  define get_have_errors() ((GC_bool)AO_load(&GC_have_errors)) /*< no barrier */
+#  define GC_SET_HAVE_ERRORS() AO_store(&mctx->_have_errors, (AO_t)TRUE)
+#  define get_have_errors() ((GC_bool)AO_load(&mctx->_have_errors)) /*< no barrier */
 #else
-#  define GC_SET_HAVE_ERRORS() (void)(GC_have_errors = TRUE)
+#  define GC_SET_HAVE_ERRORS() (void)(mctx->_have_errors = TRUE)
 /*
  * We saw a smashed or leaked object.  Call error printing routine
  * occasionally.  It is OK to read it not acquiring the allocator lock.
  * Once set to `TRUE`, it is never cleared.
  */
-#  define get_have_errors() GC_have_errors
+#  define get_have_errors() mctx->_have_errors
 #endif /* !AO_HAVE_store */
 
 #define VERBOSE 2
@@ -2727,13 +2027,13 @@ GC_INNER void GC_unmap_gap(struct mgc_arena *mctx, ptr_t start1, size_t bytes1, 
 
 
 #ifdef NO_MANUAL_VDB
-#  define GC_manual_vdb FALSE
+#  define GC_manual_vdb_unused FALSE /* minigc: dead (no VDB) */
 #  define GC_auto_incremental GC_incremental
 #  define GC_dirty(p) (void)(p)
 #  define REACHABLE_AFTER_DIRTY(p) (void)(p)
 #else
 
-#  define GC_auto_incremental (GC_incremental && !GC_manual_vdb)
+#  define GC_auto_incremental (GC_incremental && !mctx->_manual_vdb)
 
 /*
  * Manually mark the page containing `p` as dirty.  Logically, this
@@ -2743,7 +2043,7 @@ GC_INNER void GC_unmap_gap(struct mgc_arena *mctx, ptr_t start1, size_t bytes1, 
  */
 GC_API_PATCHABLE void GC_dirty_inner(struct mgc_arena *mctx, const void *p);
 
-#  define GC_dirty(p) (GC_manual_vdb ? GC_dirty_inner(mctx, p) : (void)0)
+#  define GC_dirty(p) (mctx->_manual_vdb ? GC_dirty_inner(mctx, p) : (void)0)
 #  define REACHABLE_AFTER_DIRTY(p) GC_reachable_here(p)
 #endif /* !NO_MANUAL_VDB */
 
@@ -3052,7 +2352,7 @@ GC_INNER word GC_compute_root_size(struct mgc_arena *mctx);
 #  define NONNULL_PROC_NOT_ZERO(proc) ((proc) != 0)
 #endif
 
-#define COND_DUMP_CHECKS do { GC_ASSERT(I_HOLD_LOCK()); GC_ASSERT(GC_compute_large_free_bytes(mctx) == GC_large_free_bytes); GC_ASSERT(GC_compute_root_size(mctx) == GC_root_size); } while (0)
+#define COND_DUMP_CHECKS do { GC_ASSERT(I_HOLD_LOCK()); GC_ASSERT(GC_compute_large_free_bytes(mctx) == mctx->_large_free_bytes); GC_ASSERT(GC_compute_root_size(mctx) == mctx->_root_size); } while (0)
 
 #  define COND_DUMP COND_DUMP_CHECKS
 
@@ -3334,6 +2634,8 @@ GC_INNER void *GC_malloc_atomic_uncollectable_ctx(struct mgc_arena *mctx,
 GC_INNER wchar_t *GC_wcsdup_ctx(struct mgc_arena *mctx, const wchar_t *str);
 #endif
 GC_INNER void GC_win32_free_heap_ctx(struct mgc_arena *mctx);
+
+GC_INNER size_t GC_get_unmapped_bytes_ctx(struct mgc_arena *mctx);
 
 #include "gc_arena.h" /*< minigc: arena state redirection */
 

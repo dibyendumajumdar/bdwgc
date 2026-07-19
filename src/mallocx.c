@@ -101,7 +101,7 @@ GC_realloc_ctx(struct mgc_arena *mctx, void *p, size_t lb)
   orig_sz = sz;
 
   if (sz > MAXOBJBYTES) {
-    const struct obj_kind *ok = &GC_obj_kinds[obj_kind];
+    const struct obj_kind *ok = &mctx->obj_kinds[obj_kind];
     word descr = ok->ok_descriptor;
 
     /* Round it up to the next whole heap block. */
@@ -154,7 +154,7 @@ GC_realloc_ctx(struct mgc_arena *mctx, void *p, size_t lb)
               && hhdr->hb_map[ANY_INDEX] == 1);
 #endif
     if (IS_UNCOLLECTABLE(obj_kind))
-      GC_non_gc_bytes += (sz - orig_sz);
+      mctx->non_gc_bytes += (sz - orig_sz);
     /* Extra area is already cleared by `GC_alloc_large_and_clear`. */
   }
   if (ADD_EXTRA_BYTES(lb) <= sz) {
@@ -225,20 +225,20 @@ GC_malloc_atomic_ignore_off_page_ctx(struct mgc_arena *mctx, size_t lb)
 GC_INNER void
 GC_incr_bytes_allocd_ctx(struct mgc_arena *mctx, size_t n)
 {
-  GC_bytes_allocd += n;
+  mctx->_bytes_allocd += n;
 }
 
 /* The same as `GC_incr_bytes_allocd` but for `GC_bytes_freed`. */
 GC_INNER void
 GC_incr_bytes_freed_ctx(struct mgc_arena *mctx, size_t n)
 {
-  GC_bytes_freed += n;
+  mctx->_bytes_freed += n;
 }
 
 GC_INNER size_t
 GC_get_expl_freed_bytes_since_gc_ctx(struct mgc_arena *mctx)
 {
-  return (size_t)GC_bytes_freed;
+  return (size_t)mctx->_bytes_freed;
 }
 
 
@@ -254,7 +254,7 @@ GC_generic_malloc_many_ctx(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
   struct obj_kind *ok;
   struct hblk **rlh;
 
-  if (UNLIKELY(!GC_is_initialized))
+  if (UNLIKELY(!mctx->_is_initialized))
     GC_init_ctx(mctx);
   GC_ASSERT(NONNULL_ARG_NOT_NULL(result));
   GC_ASSERT(lb_adjusted != 0 && (lb_adjusted & (GC_GRANULE_BYTES - 1)) == 0);
@@ -263,14 +263,14 @@ GC_generic_malloc_many_ctx(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
    * TODO: `GC_dirty` should be called for each linked object (but the
    * last one) to support multiple objects allocation.
    */
-  if (UNLIKELY(lb_adjusted > MAXOBJBYTES) || GC_manual_vdb) {
+  if (UNLIKELY(lb_adjusted > MAXOBJBYTES) || mctx->_manual_vdb) {
     op = GC_generic_malloc_aligned(mctx, lb_adjusted - EXTRA_BYTES, kind,
                                    0 /* `flags` */, 0 /* `align_m1` */);
     if (LIKELY(op != NULL))
       obj_link(op) = NULL;
     *result = op;
 #ifndef NO_MANUAL_VDB
-    if (GC_manual_vdb && GC_is_heap_ptr_ctx(mctx, result)) {
+    if (mctx->_manual_vdb && GC_is_heap_ptr_ctx(mctx, result)) {
       GC_dirty_inner(mctx, result);
       REACHABLE_AFTER_DIRTY(op);
     }
@@ -287,12 +287,12 @@ GC_generic_malloc_many_ctx(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
 
   LOCK();
   /* Do our share of marking work. */
-  if (GC_incremental && !GC_dont_gc) {
+  if (GC_incremental && !mctx->dont_gc) {
     GC_collect_a_little_inner(mctx, 1);
   }
 
   /* First see if we can reclaim a page of objects waiting to be reclaimed. */
-  ok = &GC_obj_kinds[kind];
+  ok = &mctx->obj_kinds[kind];
   rlh = ok->ok_reclaim_list;
   if (rlh != NULL) {
     struct hblk *hbp;
@@ -302,14 +302,14 @@ GC_generic_malloc_many_ctx(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
       hhdr = HDR(hbp);
       rlh[lg] = hhdr->hb_next;
       GC_ASSERT(hhdr->hb_sz == lb_adjusted);
-      hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
+      hhdr->hb_last_reclaimed = (unsigned short)mctx->gc_no;
 
       op = GC_reclaim_generic(mctx, hbp, hhdr, lb_adjusted, ok->ok_init, NULL,
                               &my_bytes_allocd);
       if (op != NULL) {
         /* We also reclaimed memory, so we need to adjust that count. */
-        GC_bytes_found += (GC_signed_word)my_bytes_allocd;
-        GC_bytes_allocd += my_bytes_allocd;
+        mctx->_bytes_found += (GC_signed_word)my_bytes_allocd;
+        mctx->_bytes_allocd += my_bytes_allocd;
         *result = op;
         UNLOCK();
         (void)GC_clear_stack_ctx(mctx, NULL);
@@ -336,7 +336,7 @@ GC_generic_malloc_many_ctx(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
         break;
       }
     }
-    GC_bytes_allocd += my_bytes_allocd;
+    mctx->_bytes_allocd += my_bytes_allocd;
 
   } else {
     /* Next try to allocate a new block worth of objects of this size. */
@@ -346,9 +346,9 @@ GC_generic_malloc_many_ctx(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
     if (h != NULL) {
       if (IS_UNCOLLECTABLE(kind))
         GC_set_hdr_marks(mctx, HDR(h));
-      GC_bytes_allocd += HBLKSIZE - (HBLKSIZE % lb_adjusted);
+      mctx->_bytes_allocd += HBLKSIZE - (HBLKSIZE % lb_adjusted);
 
-      op = GC_build_fl(mctx, h, NULL, lg, ok->ok_init || GC_debugging_started);
+      op = GC_build_fl(mctx, h, NULL, lg, ok->ok_init || mctx->_debugging_started);
     } else {
       /*
        * As a last attempt, try allocating a single object.
@@ -424,7 +424,7 @@ GC_posix_memalign_ctx(struct mgc_arena *mctx, void **memptr, size_t align, size_
 GC_INNER void *
 GC_valloc_ctx(struct mgc_arena *mctx, size_t lb)
 {
-  if (UNLIKELY(!GC_is_initialized))
+  if (UNLIKELY(!mctx->_is_initialized))
     GC_init_ctx(mctx);
   GC_ASSERT(GC_real_page_size != 0);
   return GC_memalign_ctx(mctx, GC_real_page_size, lb);
@@ -433,7 +433,7 @@ GC_valloc_ctx(struct mgc_arena *mctx, size_t lb)
 GC_INNER void *
 GC_pvalloc_ctx(struct mgc_arena *mctx, size_t lb)
 {
-  if (UNLIKELY(!GC_is_initialized))
+  if (UNLIKELY(!mctx->_is_initialized))
     GC_init_ctx(mctx);
   GC_ASSERT(GC_real_page_size != 0);
   lb = SIZET_SAT_ADD(lb, GC_real_page_size - 1) & ~(GC_real_page_size - 1);

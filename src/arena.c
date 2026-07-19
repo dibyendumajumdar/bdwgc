@@ -30,33 +30,33 @@ GC_arena_set_defaults(struct mgc_arena *mctx)
   mctx->defaults_set = TRUE;
 
   /* from misc.c */
-  GC_n_mark_procs = GC_RESERVED_MARK_PROCS;
-  GC_n_kinds = GC_N_KINDS_INITIAL_VALUE;
+  mctx->n_mark_procs = GC_RESERVED_MARK_PROCS;
+  mctx->n_kinds = GC_N_KINDS_INITIAL_VALUE;
 #ifdef FINALIZE_ON_DEMAND
-  GC_finalize_on_demand = 1;
+  mctx->finalize_on_demand = 1;
 #endif
 
   /* from mark.c: GC_obj_kinds initializer (freelists now per-arena) */
   {
-    struct obj_kind *ok = GC_obj_kinds;
+    struct obj_kind *ok = mctx->obj_kinds;
 
     /* PTRFREE */
-    ok[PTRFREE].ok_freelist = &GC_aobjfreelist[0];
+    ok[PTRFREE].ok_freelist = &mctx->_aobjfreelist[0];
     ok[PTRFREE].ok_descriptor = /* 0 | */ GC_DS_LENGTH;
     ok[PTRFREE].ok_relocate_descr = FALSE;
     ok[PTRFREE].ok_init = FALSE;
     /* NORMAL */
-    ok[NORMAL].ok_freelist = &GC_objfreelist[0];
+    ok[NORMAL].ok_freelist = &mctx->_objfreelist[0];
     ok[NORMAL].ok_descriptor = /* 0 | */ GC_DS_LENGTH;
     ok[NORMAL].ok_relocate_descr = TRUE; /*< add length to descriptor */
     ok[NORMAL].ok_init = TRUE;
     /* UNCOLLECTABLE */
-    ok[UNCOLLECTABLE].ok_freelist = &GC_uobjfreelist[0];
+    ok[UNCOLLECTABLE].ok_freelist = &mctx->_uobjfreelist[0];
     ok[UNCOLLECTABLE].ok_descriptor = /* 0 | */ GC_DS_LENGTH;
     ok[UNCOLLECTABLE].ok_relocate_descr = TRUE;
     ok[UNCOLLECTABLE].ok_init = TRUE;
 #ifdef GC_ATOMIC_UNCOLLECTABLE
-    ok[AUNCOLLECTABLE].ok_freelist = &GC_auobjfreelist[0];
+    ok[AUNCOLLECTABLE].ok_freelist = &mctx->_auobjfreelist[0];
     ok[AUNCOLLECTABLE].ok_descriptor = /* 0 | */ GC_DS_LENGTH;
     ok[AUNCOLLECTABLE].ok_relocate_descr = FALSE;
     ok[AUNCOLLECTABLE].ok_init = FALSE;
@@ -65,36 +65,36 @@ GC_arena_set_defaults(struct mgc_arena *mctx)
 
   /* from alloc.c */
 #ifdef GC_FULL_FREQ
-  GC_full_freq = GC_FULL_FREQ;
+  mctx->full_freq = GC_FULL_FREQ;
 #else
-  GC_full_freq = 19;
+  mctx->full_freq = 19;
 #endif
 #ifdef GC_DONT_EXPAND
-  GC_dont_expand = TRUE;
+  mctx->dont_expand = TRUE;
 #endif
 #ifdef GC_FREE_SPACE_DIVISOR
-  GC_free_space_divisor = GC_FREE_SPACE_DIVISOR;
+  mctx->free_space_divisor = GC_FREE_SPACE_DIVISOR;
 #else
-  GC_free_space_divisor = 3;
+  mctx->free_space_divisor = 3;
 #endif
 #ifdef GC_TIME_LIMIT
-  GC_time_limit = GC_TIME_LIMIT;
+  mctx->time_limit = GC_TIME_LIMIT;
 #else
-  GC_time_limit = 15;
+  mctx->time_limit = 15;
 #endif
-  GC_rate = GC_RATE;
-  max_prior_attempts = MAX_PRIOR_ATTEMPTS;
-  min_bytes_allocd_minimum = 1;
+  mctx->rate = GC_RATE;
+  mctx->max_prior_attempts = MAX_PRIOR_ATTEMPTS;
+  mctx->min_bytes_allocd_minimum = 1;
 #ifdef GC_ALLOCD_BYTES_PER_FINALIZER
-  GC_allocd_bytes_per_finalizer = GC_ALLOCD_BYTES_PER_FINALIZER;
+  mctx->allocd_bytes_per_finalizer = GC_ALLOCD_BYTES_PER_FINALIZER;
 #else
-  GC_allocd_bytes_per_finalizer = 10000;
+  mctx->allocd_bytes_per_finalizer = 10000;
 #endif
-  GC_least_plausible_heap_addr = MAKE_CPTR(GC_WORD_MAX);
+  mctx->least_plausible_heap_addr = MAKE_CPTR(GC_WORD_MAX);
 
   /* from allchblk.c */
 #ifdef GC_USE_ENTIRE_HEAP
-  GC_use_entire_heap = TRUE;
+  mctx->use_entire_heap = TRUE;
 #endif
 }
 

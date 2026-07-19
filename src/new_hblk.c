@@ -175,9 +175,9 @@ GC_new_hblk(struct mgc_arena *mctx, size_t lg, int kind)
     GC_set_hdr_marks(mctx, HDR(h));
 
   /* Build the free list. */
-  GC_obj_kinds[kind].ok_freelist[lg]
-      = GC_build_fl(mctx, h, (ptr_t)GC_obj_kinds[kind].ok_freelist[lg], lg,
-                    GC_debugging_started || GC_obj_kinds[kind].ok_init);
+  mctx->obj_kinds[kind].ok_freelist[lg]
+      = GC_build_fl(mctx, h, (ptr_t)mctx->obj_kinds[kind].ok_freelist[lg], lg,
+                    mctx->_debugging_started || mctx->obj_kinds[kind].ok_init);
 }
 
 /*
@@ -201,9 +201,9 @@ GC_register_displacement_inner(struct mgc_arena *mctx, size_t offset)
   if (offset >= VALID_OFFSET_SZ) {
     ABORT("Bad argument to GC_register_displacement");
   }
-  if (!GC_valid_offsets[offset]) {
-    GC_valid_offsets[offset] = TRUE;
-    GC_modws_valid_offsets[offset % sizeof(ptr_t)] = TRUE;
+  if (!mctx->_valid_offsets[offset]) {
+    mctx->_valid_offsets[offset] = TRUE;
+    mctx->_modws_valid_offsets[offset % sizeof(ptr_t)] = TRUE;
   }
 }
 
@@ -226,7 +226,7 @@ GC_add_map_entry(struct mgc_arena *mctx, size_t lg)
 
   if (lg > MAXOBJGRANULES)
     lg = 0;
-  if (LIKELY(GC_obj_map[lg] != NULL))
+  if (LIKELY(mctx->_obj_map[lg] != NULL))
     return TRUE;
 
   new_map = (hb_map_entry_t *)GC_scratch_alloc(mctx, OBJ_MAP_LEN
@@ -246,7 +246,7 @@ GC_add_map_entry(struct mgc_arena *mctx, size_t lg)
       new_map[displ] = (hb_map_entry_t)(displ % lg);
     }
   }
-  GC_obj_map[lg] = new_map;
+  mctx->_obj_map[lg] = new_map;
   return TRUE;
 }
 #endif
@@ -259,11 +259,11 @@ GC_initialize_offsets(struct mgc_arena *mctx)
 
   if (GC_all_interior_pointers) {
     for (i = 0; i < VALID_OFFSET_SZ; ++i)
-      GC_valid_offsets[i] = TRUE;
+      mctx->_valid_offsets[i] = TRUE;
   } else {
-    BZERO(GC_valid_offsets, sizeof(GC_valid_offsets));
+    BZERO(mctx->_valid_offsets, sizeof(mctx->_valid_offsets));
     for (i = 0; i < sizeof(ptr_t); ++i)
-      GC_modws_valid_offsets[i] = FALSE;
+      mctx->_modws_valid_offsets[i] = FALSE;
   }
 }
 #endif

@@ -56,7 +56,7 @@ EXTERN_C_BEGIN
  * `gcconfig.h` file.
  */
 #define BITMAP_BITS (CPP_WORDSZ - GC_DS_TAG_BITS)
-#define PROC(descr) (GC_mark_procs[((descr) >> GC_DS_TAG_BITS) & (GC_MAX_MARK_PROCS - 1)])
+#define PROC(descr) (mctx->_mark_procs[((descr) >> GC_DS_TAG_BITS) & (GC_MAX_MARK_PROCS - 1)])
 #define ENV(descr) ((descr) >> (GC_DS_TAG_BITS + GC_LOG_MAX_MARK_PROCS))
 #define MAX_ENV (((word)1 << (BITMAP_BITS - GC_LOG_MAX_MARK_PROCS)) - 1)
 
@@ -97,8 +97,8 @@ GC_ms_push_obj_hdr(struct mgc_arena *mctx, ptr_t obj, const hdr *hhdr, mse *mark
 #endif /* !USE_MARK_BYTES */
 
 #ifdef ENABLE_TRACE
-#  define TRACE(source, cmd) if (GC_trace_ptr != NULL && (ptr_t)(source) == GC_trace_ptr) cmd
-#  define TRACE_TARGET(target, cmd) if (GC_trace_ptr != NULL && GC_is_heap_ptr_ctx(mctx, GC_trace_ptr) && (target) == *(ptr_t *)GC_trace_ptr) cmd
+#  define TRACE(source, cmd) if (mctx->_trace_ptr != NULL && (ptr_t)(source) == mctx->_trace_ptr) cmd
+#  define TRACE_TARGET(target, cmd) if (mctx->_trace_ptr != NULL && GC_is_heap_ptr_ctx(mctx, mctx->_trace_ptr) && (target) == *(ptr_t *)mctx->_trace_ptr) cmd
 #else
 #  define TRACE(source, cmd)
 #  define TRACE_TARGET(source, cmd)
@@ -158,7 +158,7 @@ GC_ms_push_contents_hdr(struct mgc_arena *mctx, ptr_t current, hdr *hhdr, mse *m
            * Must be in the all-interior-pointers mode, non-first block
            * already did validity check on cache miss.
            */
-        } else if (do_offset_check && !GC_valid_offsets[obj_displ]) {
+        } else if (do_offset_check && !mctx->_valid_offsets[obj_displ]) {
           GC_ADD_TO_BLACK_LIST_NORMAL(current, source);
           break;
         }
@@ -184,7 +184,7 @@ GC_ms_push_contents_hdr(struct mgc_arena *mctx, ptr_t current, hdr *hhdr, mse *m
           obj_displ = GRANULES_TO_BYTES(gran_offset) + byte_offset;
 #endif
 
-          if (do_offset_check && !GC_valid_offsets[obj_displ]) {
+          if (do_offset_check && !mctx->_valid_offsets[obj_displ]) {
             GC_ADD_TO_BLACK_LIST_NORMAL(current, source);
             break;
           }
@@ -206,12 +206,12 @@ GC_ms_push_contents_hdr(struct mgc_arena *mctx, ptr_t current, hdr *hhdr, mse *m
     GC_ASSERT(gran_displ % BYTES_TO_GRANULES(hhdr->hb_sz) == 0);
 #endif
     TRACE(source, GC_log_printf("GC #%lu: passed validity tests\n",
-                                (unsigned long)GC_gc_no));
+                                (unsigned long)mctx->gc_no));
     SET_MARK_BIT_EXIT_IF_SET(hhdr, gran_displ); /*< contains `break` */
     TRACE(source, GC_log_printf("GC #%lu: previously unmarked\n",
-                                (unsigned long)GC_gc_no));
+                                (unsigned long)mctx->gc_no));
     TRACE_TARGET(base, GC_log_printf("GC #%lu: marking %p from %p instead\n",
-                                     (unsigned long)GC_gc_no, (void *)base,
+                                     (unsigned long)mctx->gc_no, (void *)base,
                                      (void *)source));
     INCR_MARKS(hhdr);
     GC_STORE_BACK_PTR(source, base);
@@ -237,16 +237,16 @@ GC_ms_push_contents_hdr(struct mgc_arena *mctx, ptr_t current, hdr *hhdr, mse *m
  */
 #ifdef NEED_FIXUP_POINTER
 /* Try both the raw variant and the fixed up one. */
-#  define GC_PUSH_ONE_STACK(p, source) do { ptr_t pp = (p); if (ADDR_LT((ptr_t)GC_least_plausible_heap_addr, p) && ADDR_LT(p, (ptr_t)GC_greatest_plausible_heap_addr)) { PUSH_ONE_CHECKED_STACK(p, source); } FIXUP_POINTER(pp); if (ADDR_LT((ptr_t)GC_least_plausible_heap_addr, pp) && ADDR_LT(pp, (ptr_t)GC_greatest_plausible_heap_addr)) { PUSH_ONE_CHECKED_STACK(pp, source); } } while (0)
+#  define GC_PUSH_ONE_STACK(p, source) do { ptr_t pp = (p); if (ADDR_LT((ptr_t)mctx->least_plausible_heap_addr, p) && ADDR_LT(p, (ptr_t)mctx->greatest_plausible_heap_addr)) { PUSH_ONE_CHECKED_STACK(p, source); } FIXUP_POINTER(pp); if (ADDR_LT((ptr_t)mctx->least_plausible_heap_addr, pp) && ADDR_LT(pp, (ptr_t)mctx->greatest_plausible_heap_addr)) { PUSH_ONE_CHECKED_STACK(pp, source); } } while (0)
 #else /* !NEED_FIXUP_POINTER */
-#  define GC_PUSH_ONE_STACK(p, source) do { if (ADDR_LT((ptr_t)GC_least_plausible_heap_addr, p) && ADDR_LT(p, (ptr_t)GC_greatest_plausible_heap_addr)) { PUSH_ONE_CHECKED_STACK(p, source); } } while (0)
+#  define GC_PUSH_ONE_STACK(p, source) do { if (ADDR_LT((ptr_t)mctx->least_plausible_heap_addr, p) && ADDR_LT(p, (ptr_t)mctx->greatest_plausible_heap_addr)) { PUSH_ONE_CHECKED_STACK(p, source); } } while (0)
 #endif
 
 /*
  * Same as `GC_PUSH_ONE_STACK`, but the interior pointers recognition as
  * for normal heap pointers.
  */
-#define GC_PUSH_ONE_HEAP(p, source, mark_stack_top) do { FIXUP_POINTER(p); if (ADDR_LT((ptr_t)GC_least_plausible_heap_addr, p) && ADDR_LT(p, (ptr_t)GC_greatest_plausible_heap_addr)) mark_stack_top = GC_mark_and_push_ctx(mctx, p, mark_stack_top, GC_mark_stack_limit, (void **)(source)); } while (0)
+#define GC_PUSH_ONE_HEAP(p, source, mark_stack_top) do { FIXUP_POINTER(p); if (ADDR_LT((ptr_t)mctx->least_plausible_heap_addr, p) && ADDR_LT(p, (ptr_t)mctx->greatest_plausible_heap_addr)) mark_stack_top = GC_mark_and_push_ctx(mctx, p, mark_stack_top, mctx->_mark_stack_limit, (void **)(source)); } while (0)
 
 /*
  * Mark objects pointed to by the regions described by mark stack entries
@@ -265,9 +265,9 @@ GC_ms_push_contents_hdr(struct mgc_arena *mctx, ptr_t current, hdr *hhdr, mse *m
 GC_INNER mse *GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
                            mse *mark_stack_limit);
 
-#define MARK_FROM_MARK_STACK() GC_mark_stack_top = GC_mark_from(mctx, GC_mark_stack_top, GC_mark_stack, GC_mark_stack + GC_mark_stack_size);
+#define MARK_FROM_MARK_STACK() mctx->_mark_stack_top = GC_mark_from(mctx, mctx->_mark_stack_top, mctx->_mark_stack, mctx->_mark_stack + mctx->_mark_stack_size);
 
-#define GC_mark_stack_empty() ADDR_LT((ptr_t)GC_mark_stack_top, (ptr_t)GC_mark_stack)
+#define GC_mark_stack_empty() ADDR_LT((ptr_t)mctx->_mark_stack_top, (ptr_t)mctx->_mark_stack)
 
 /*
  * The current state of marking, as follows.  We say something is dirty

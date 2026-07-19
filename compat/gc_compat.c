@@ -1054,3 +1054,9 @@ GC_win32_free_heap(void)
   GC_win32_free_heap_ctx(&GC_the_arena);
 }
 #endif
+
+GC_API size_t GC_CALL
+GC_get_unmapped_bytes(void)
+{
+  return GC_get_unmapped_bytes_ctx(&GC_the_arena);
+}

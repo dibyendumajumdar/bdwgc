@@ -35,7 +35,7 @@ GC_same_obj_ctx(struct mgc_arena *mctx, void *p, void *q)
   ptr_t base, limit;
   size_t sz;
 
-  if (UNLIKELY(!GC_is_initialized))
+  if (UNLIKELY(!mctx->_is_initialized))
     GC_init_ctx(mctx);
   hhdr = HDR(p);
   if (NULL == hhdr) {
@@ -111,7 +111,7 @@ GC_is_valid_displacement_ctx(struct mgc_arena *mctx, void *p)
   struct hblk *h;
   size_t offset, sz;
 
-  if (UNLIKELY(!GC_is_initialized))
+  if (UNLIKELY(!mctx->_is_initialized))
     GC_init_ctx(mctx);
   if (NULL == p)
     return NULL;
@@ -131,7 +131,7 @@ GC_is_valid_displacement_ctx(struct mgc_arena *mctx, void *p)
   sz = hhdr->hb_sz;
   offset = HBLKDISPL(p) % sz;
   if ((sz > MAXOBJBYTES && ADDR_GE((ptr_t)p, (ptr_t)h + sz))
-      || !GC_valid_offsets[offset]
+      || !mctx->_valid_offsets[offset]
       || (ADDR_LT((ptr_t)(h + 1), (ptr_t)p + sz - offset)
           && !IS_FORWARDING_ADDR_OR_NIL(HDR(h + 1)))) {
     GC_is_valid_displacement_print_proc((ptr_t)p);
@@ -162,12 +162,12 @@ GC_is_static_root(struct mgc_arena *mctx, ptr_t p)
   static size_t last_static_root_set = MAX_ROOT_SETS;
   size_t i;
 
-  if (last_static_root_set < n_root_sets
-      && ADDR_INSIDE(p, GC_static_roots[last_static_root_set].r_start,
-                     GC_static_roots[last_static_root_set].r_end))
+  if (last_static_root_set < mctx->_n_root_sets
+      && ADDR_INSIDE(p, mctx->_static_roots[last_static_root_set].r_start,
+                     mctx->_static_roots[last_static_root_set].r_end))
     return TRUE;
-  for (i = 0; i < n_root_sets; i++) {
-    if (ADDR_INSIDE(p, GC_static_roots[i].r_start, GC_static_roots[i].r_end)) {
+  for (i = 0; i < mctx->_n_root_sets; i++) {
+    if (ADDR_INSIDE(p, mctx->_static_roots[i].r_start, mctx->_static_roots[i].r_end)) {
       last_static_root_set = i;
       return TRUE;
     }
@@ -180,7 +180,7 @@ GC_is_visible_ctx(struct mgc_arena *mctx, void *p)
 {
   const hdr *hhdr;
 
-  if (UNLIKELY(!GC_is_initialized))
+  if (UNLIKELY(!mctx->_is_initialized))
     GC_init_ctx(mctx);
   if ((ADDR(p) & (ALIGNMENT - 1)) != 0)
     goto fail;
@@ -195,7 +195,7 @@ GC_is_visible_ctx(struct mgc_arena *mctx, void *p)
     }
     /* Else do it again correctly. */
 #if defined(ANY_MSWIN) || defined(DYNAMIC_LOADING)
-    if (!GC_no_dls) {
+    if (!mctx->no_dls) {
 #  ifdef GC_ASSERTIONS
       /* Just to set `GC_lock_holder`. */
       LOCK();

@@ -281,19 +281,19 @@ GC_register_dynlib_callback(struct dl_phdr_info *info, size_t size, void *ptr)
        */
       my_start = PTR_ALIGN_DOWN(my_start, ALIGNMENT);
 #          endif
-      if (GC_n_load_segs >= MAX_LOAD_SEGS) {
-        if (!GC_load_segs_overflow_warned) {
+      if (mctx->_n_load_segs >= MAX_LOAD_SEGS) {
+        if (!mctx->_load_segs_overflow_warned) {
           WARN("Too many PT_LOAD segments; registering as roots directly...\n",
                0);
-          GC_load_segs_overflow_warned = TRUE;
+          mctx->_load_segs_overflow_warned = TRUE;
         }
         GC_add_roots_inner(mctx, my_start, my_end, TRUE);
       } else {
-        GC_load_segs[GC_n_load_segs].start = my_start;
-        GC_load_segs[GC_n_load_segs].end = my_end;
-        GC_load_segs[GC_n_load_segs].start2 = NULL;
-        GC_load_segs[GC_n_load_segs].end2 = NULL;
-        ++GC_n_load_segs;
+        mctx->_load_segs[mctx->_n_load_segs].start = my_start;
+        mctx->_load_segs[mctx->_n_load_segs].end = my_end;
+        mctx->_load_segs[mctx->_n_load_segs].start2 = NULL;
+        mctx->_load_segs[mctx->_n_load_segs].end2 = NULL;
+        ++mctx->_n_load_segs;
       }
 #        else
       GC_add_roots_inner(mctx, my_start, my_end, TRUE);
@@ -319,19 +319,19 @@ GC_register_dynlib_callback(struct dl_phdr_info *info, size_t size, void *ptr)
       my_start = (ptr_t)((GC_uintptr_t)load_ptr + p->p_vaddr);
 #          endif
       my_end = my_start + p->p_memsz;
-      for (j = GC_n_load_segs; j > 0;) {
+      for (j = mctx->_n_load_segs; j > 0;) {
         j--;
-        if (ADDR_INSIDE(my_start, GC_load_segs[j].start,
-                        GC_load_segs[j].end)) {
-          if (GC_load_segs[j].start2 != NULL) {
+        if (ADDR_INSIDE(my_start, mctx->_load_segs[j].start,
+                        mctx->_load_segs[j].end)) {
+          if (mctx->_load_segs[j].start2 != NULL) {
             WARN("More than one GNU_RELRO segment per load one\n", 0);
           } else {
-            GC_ASSERT(ADDR_GE(PTR_ALIGN_UP(GC_load_segs[j].end, GC_page_size),
+            GC_ASSERT(ADDR_GE(PTR_ALIGN_UP(mctx->_load_segs[j].end, GC_page_size),
                               my_end));
             /* Remove it from the existing load segment. */
-            GC_load_segs[j].end2 = GC_load_segs[j].end;
-            GC_load_segs[j].end = my_start;
-            GC_load_segs[j].start2 = my_end;
+            mctx->_load_segs[j].end2 = mctx->_load_segs[j].end;
+            mctx->_load_segs[j].end = my_start;
+            mctx->_load_segs[j].start2 = my_end;
             /*
              * Note that `start2` may be greater than `end2` because of
              * `p->p_memsz` value is multiple of page size.
@@ -385,8 +385,8 @@ GC_register_dynamic_libraries_dl_iterate_phdr(struct mgc_arena *mctx)
     return FALSE;
 
 #        ifdef PT_GNU_RELRO
-  GC_n_load_segs = 0;
-  GC_load_segs_overflow_warned = FALSE;
+  mctx->_n_load_segs = 0;
+  mctx->_load_segs_overflow_warned = FALSE;
 #        endif
 
   cbd.mctx = mctx;
@@ -396,11 +396,11 @@ GC_register_dynamic_libraries_dl_iterate_phdr(struct mgc_arena *mctx)
 #        ifdef PT_GNU_RELRO
     size_t i;
 
-    for (i = 0; i < GC_n_load_segs; ++i) {
-      if (ADDR_LT(GC_load_segs[i].start, GC_load_segs[i].end))
-        GC_add_roots_inner(mctx, GC_load_segs[i].start, GC_load_segs[i].end, TRUE);
-      if (ADDR_LT(GC_load_segs[i].start2, GC_load_segs[i].end2))
-        GC_add_roots_inner(mctx, GC_load_segs[i].start2, GC_load_segs[i].end2, TRUE);
+    for (i = 0; i < mctx->_n_load_segs; ++i) {
+      if (ADDR_LT(mctx->_load_segs[i].start, mctx->_load_segs[i].end))
+        GC_add_roots_inner(mctx, mctx->_load_segs[i].start, mctx->_load_segs[i].end, TRUE);
+      if (ADDR_LT(mctx->_load_segs[i].start2, mctx->_load_segs[i].end2))
+        GC_add_roots_inner(mctx, mctx->_load_segs[i].start2, mctx->_load_segs[i].end2, TRUE);
     }
 #        endif
   } else {
@@ -629,11 +629,11 @@ GC_register_dynamic_libraries(struct mgc_arena *mctx)
                ": errcode= %d, needed_sz= %d, addr_map= %p", errno, needed_sz,
                (void *)addr_map);
   }
-  if (GC_n_heap_sects > 0) {
-    heap_end = ADDR(GC_heap_sects[GC_n_heap_sects - 1].hs_start)
-               + GC_heap_sects[GC_n_heap_sects - 1].hs_bytes;
-    if (heap_end < GC_scratch_last_end_addr)
-      heap_end = GC_scratch_last_end_addr;
+  if (mctx->_n_heap_sects > 0) {
+    heap_end = ADDR(mctx->_heap_sects[mctx->_n_heap_sects - 1].hs_start)
+               + mctx->_heap_sects[mctx->_n_heap_sects - 1].hs_bytes;
+    if (heap_end < mctx->_scratch_last_end_addr)
+      heap_end = mctx->_scratch_last_end_addr;
   }
   for (i = 0; i < needed_sz; i++) {
     flags = addr_map[i].pr_mflags;
@@ -893,7 +893,7 @@ GC_register_dynamic_libraries(struct mgc_arena *mctx)
 {
   unsigned long i, count = _dyld_image_count();
 
-  if (GC_no_dls)
+  if (mctx->no_dls)
     return;
   for (i = 0; i < count; i++) {
     dyld_image_add_del(
@@ -932,7 +932,7 @@ GC_init_dyld(struct mgc_arena *mctx)
   initialized = TRUE;
 
 #    ifndef NO_DYLD_BIND_FULLY_IMAGE
-  if (GC_no_dls) {
+  if (mctx->no_dls) {
     /* Skip main data segment registration. */
     return;
   }

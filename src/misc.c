@@ -159,13 +159,13 @@ GC_init_size_map(struct mgc_arena *mctx)
   size_t i = 1;
 
   /* Map size 0 to something bigger; this avoids problems at lower levels. */
-  GC_size_map[0] = 1;
+  mctx->_size_map[0] = 1;
 
   for (; i <= GRANULES_TO_BYTES(GC_TINY_FREELISTS - 1) - EXTRA_BYTES; i++) {
-    GC_size_map[i] = ALLOC_REQUEST_GRANS(i);
+    mctx->_size_map[i] = ALLOC_REQUEST_GRANS(i);
 #ifndef _MSC_VER
     /* Seems to tickle bug in VC++ 2008 for x86_64. */
-    GC_ASSERT(GC_size_map[i] < GC_TINY_FREELISTS);
+    GC_ASSERT(mctx->_size_map[i] < GC_TINY_FREELISTS);
 #endif
   }
   /* We leave the rest of the array to be filled in on demand. */
@@ -266,37 +266,37 @@ GC_clear_stack_ctx(struct mgc_arena *mctx, void *arg)
    */
 #  define CLEAR_THRESHOLD 100000
 
-  if (GC_gc_no + 1 != GC_stack_last_cleared_p1) {
+  if (mctx->gc_no + 1 != mctx->_stack_last_cleared_p1) {
     /* Start things over, so we clear the entire stack again. */
-    if (UNLIKELY(NULL == GC_high_water))
-      GC_high_water = (ptr_t)GC_stackbottom;
-    GC_min_sp = GC_high_water;
-    GC_stack_last_cleared_p1 = GC_gc_no + 1;
-    GC_bytes_allocd_at_reset = GC_bytes_allocd;
+    if (UNLIKELY(NULL == mctx->_high_water))
+      mctx->_high_water = (ptr_t)GC_stackbottom;
+    mctx->_min_sp = mctx->_high_water;
+    mctx->_stack_last_cleared_p1 = mctx->gc_no + 1;
+    mctx->_bytes_allocd_at_reset = mctx->_bytes_allocd;
   }
   /* Adjust `GC_high_water`. */
-  GC_ASSERT(GC_high_water != NULL);
-  MAKE_COOLER(GC_high_water, PTRS_TO_BYTES(DEGRADE_RATE) + GC_SLOP);
-  if (HOTTER_THAN(sp, GC_high_water))
-    GC_high_water = sp;
-  MAKE_HOTTER(GC_high_water, GC_SLOP);
+  GC_ASSERT(mctx->_high_water != NULL);
+  MAKE_COOLER(mctx->_high_water, PTRS_TO_BYTES(DEGRADE_RATE) + GC_SLOP);
+  if (HOTTER_THAN(sp, mctx->_high_water))
+    mctx->_high_water = sp;
+  MAKE_HOTTER(mctx->_high_water, GC_SLOP);
   {
-    ptr_t limit = GC_min_sp;
+    ptr_t limit = mctx->_min_sp;
 
     MAKE_HOTTER(limit, SLOP);
     if (HOTTER_THAN(limit, sp)) {
       limit = PTR_ALIGN_DOWN(limit, 0x10);
-      GC_min_sp = sp;
+      mctx->_min_sp = sp;
       return GC_clear_stack_inner(mctx, arg, limit);
     }
   }
-  if (GC_bytes_allocd - GC_bytes_allocd_at_reset > CLEAR_THRESHOLD) {
+  if (mctx->_bytes_allocd - mctx->_bytes_allocd_at_reset > CLEAR_THRESHOLD) {
     /* Restart clearing process, but limit how much clearing we do. */
-    GC_min_sp = sp;
-    MAKE_HOTTER(GC_min_sp, CLEAR_THRESHOLD / 4);
-    if (HOTTER_THAN(GC_min_sp, GC_high_water))
-      GC_min_sp = GC_high_water;
-    GC_bytes_allocd_at_reset = GC_bytes_allocd;
+    mctx->_min_sp = sp;
+    MAKE_HOTTER(mctx->_min_sp, CLEAR_THRESHOLD / 4);
+    if (HOTTER_THAN(mctx->_min_sp, mctx->_high_water))
+      mctx->_min_sp = mctx->_high_water;
+    mctx->_bytes_allocd_at_reset = mctx->_bytes_allocd;
   }
   return arg;
 }
@@ -313,7 +313,7 @@ GC_base_ctx(struct mgc_arena *mctx, void *p)
   ptr_t limit;
   size_t sz;
 
-  if (UNLIKELY(!GC_is_initialized))
+  if (UNLIKELY(!mctx->_is_initialized))
     return NULL;
   h = HBLKPTR(r);
   GET_BI(r, bi);
@@ -350,7 +350,7 @@ GC_is_heap_ptr_ctx(struct mgc_arena *mctx, const void *p)
 {
   bottom_index *bi;
 
-  GC_ASSERT(GC_is_initialized);
+  GC_ASSERT(mctx->_is_initialized);
   GET_BI(p, bi);
   return HDR_FROM_BI(bi, p) != NULL;
 }
@@ -380,38 +380,38 @@ GC_get_heap_size_ctx(struct mgc_arena *mctx)
    * Ignore the memory space returned to OS (i.e. count only the space
    * owned by the garbage collector).
    */
-  return (size_t)(GC_heapsize - GC_unmapped_bytes);
+  return (size_t)(mctx->_heapsize - mctx->_unmapped_bytes);
 }
 
 GC_INNER size_t
 GC_get_obtained_from_os_bytes_ctx(struct mgc_arena *mctx)
 {
-  return (size_t)GC_our_mem_bytes;
+  return (size_t)mctx->_our_mem_bytes;
 }
 
 GC_INNER size_t
 GC_get_free_bytes_ctx(struct mgc_arena *mctx)
 {
   /* Ignore the memory space returned to OS. */
-  return (size_t)(GC_large_free_bytes - GC_unmapped_bytes);
+  return (size_t)(mctx->_large_free_bytes - mctx->_unmapped_bytes);
 }
 
-GC_API size_t GC_CALL
-GC_get_unmapped_bytes(void)
+GC_INNER size_t
+GC_get_unmapped_bytes_ctx(struct mgc_arena *mctx)
 {
-  return (size_t)GC_unmapped_bytes;
+  return (size_t)mctx->_unmapped_bytes;
 }
 
 GC_INNER size_t
 GC_get_bytes_since_gc_ctx(struct mgc_arena *mctx)
 {
-  return (size_t)GC_bytes_allocd;
+  return (size_t)mctx->_bytes_allocd;
 }
 
 GC_INNER size_t
 GC_get_total_bytes_ctx(struct mgc_arena *mctx)
 {
-  return (size_t)(GC_bytes_allocd + GC_bytes_allocd_before_gc);
+  return (size_t)(mctx->_bytes_allocd + mctx->_bytes_allocd_before_gc);
 }
 
 #ifndef GC_GET_HEAP_USAGE_NOT_NEEDED
@@ -421,7 +421,7 @@ GC_get_size_map_at_ctx(struct mgc_arena *mctx, int i)
 {
   if ((unsigned)i > MAXOBJBYTES)
     return GC_SIZE_MAX;
-  return GRANULES_TO_BYTES(GC_size_map[i]);
+  return GRANULES_TO_BYTES(mctx->_size_map[i]);
 }
 
 GC_INNER void
@@ -429,15 +429,15 @@ GC_get_heap_usage_safe_ctx(struct mgc_arena *mctx, GC_word *p_heap_size, GC_word
 {
   READER_LOCK();
   if (p_heap_size != NULL)
-    *p_heap_size = GC_heapsize - GC_unmapped_bytes;
+    *p_heap_size = mctx->_heapsize - mctx->_unmapped_bytes;
   if (p_free_bytes != NULL)
-    *p_free_bytes = GC_large_free_bytes - GC_unmapped_bytes;
+    *p_free_bytes = mctx->_large_free_bytes - mctx->_unmapped_bytes;
   if (p_unmapped_bytes != NULL)
-    *p_unmapped_bytes = GC_unmapped_bytes;
+    *p_unmapped_bytes = mctx->_unmapped_bytes;
   if (p_bytes_since_gc != NULL)
-    *p_bytes_since_gc = GC_bytes_allocd;
+    *p_bytes_since_gc = mctx->_bytes_allocd;
   if (p_total_bytes != NULL)
-    *p_total_bytes = GC_bytes_allocd + GC_bytes_allocd_before_gc;
+    *p_total_bytes = mctx->_bytes_allocd + mctx->_bytes_allocd_before_gc;
   READER_UNLOCK();
 }
 
@@ -445,20 +445,20 @@ GC_get_heap_usage_safe_ctx(struct mgc_arena *mctx, GC_word *p_heap_size, GC_word
 static void
 fill_prof_stats(struct mgc_arena *mctx, struct GC_prof_stats_s *pstats)
 {
-  pstats->heapsize_full = GC_heapsize;
-  pstats->free_bytes_full = GC_large_free_bytes;
-  pstats->unmapped_bytes = GC_unmapped_bytes;
-  pstats->bytes_allocd_since_gc = GC_bytes_allocd;
-  pstats->allocd_bytes_before_gc = GC_bytes_allocd_before_gc;
-  pstats->non_gc_bytes = GC_non_gc_bytes;
-  pstats->gc_no = GC_gc_no; /*< could be -1 */
+  pstats->heapsize_full = mctx->_heapsize;
+  pstats->free_bytes_full = mctx->_large_free_bytes;
+  pstats->unmapped_bytes = mctx->_unmapped_bytes;
+  pstats->bytes_allocd_since_gc = mctx->_bytes_allocd;
+  pstats->allocd_bytes_before_gc = mctx->_bytes_allocd_before_gc;
+  pstats->non_gc_bytes = mctx->non_gc_bytes;
+  pstats->gc_no = mctx->gc_no; /*< could be -1 */
   /* A single marker. */
   pstats->markers_m1 = 0;
   pstats->bytes_reclaimed_since_gc
-      = GC_bytes_found > 0 ? (word)GC_bytes_found : 0;
-  pstats->reclaimed_bytes_before_gc = GC_reclaimed_bytes_before_gc;
-  pstats->expl_freed_bytes_since_gc = GC_bytes_freed; /*< since gc-7.7 */
-  pstats->obtained_from_os_bytes = GC_our_mem_bytes;  /*< since gc-8.2 */
+      = mctx->_bytes_found > 0 ? (word)mctx->_bytes_found : 0;
+  pstats->reclaimed_bytes_before_gc = mctx->_reclaimed_bytes_before_gc;
+  pstats->expl_freed_bytes_since_gc = mctx->_bytes_freed; /*< since gc-7.7 */
+  pstats->obtained_from_os_bytes = mctx->_our_mem_bytes;  /*< since gc-8.2 */
 }
 
 #  include <string.h> /*< for `memset()` */
@@ -567,9 +567,9 @@ GC_envfile_init(struct mgc_arena *mctx)
     if (content[ofs] == '\r' || content[ofs] == '\n')
       content[ofs] = '\0';
   }
-  GC_ASSERT(NULL == GC_envfile_content);
-  GC_envfile_length = len + 1;
-  GC_envfile_content = content;
+  GC_ASSERT(NULL == mctx->_envfile_content);
+  mctx->_envfile_length = len + 1;
+  mctx->_envfile_content = content;
 #  endif
 }
 
@@ -586,7 +586,7 @@ GC_envfile_getenv(struct mgc_arena *mctx, const char *name)
   if (p != NULL)
     return *p != '\0' ? p : NULL;
 #  endif
-  p = GC_envfile_content;
+  p = mctx->_envfile_content;
   if (NULL == p) {
     /* The `.gc.env` file is absent (or empty). */
     return NULL;
@@ -596,7 +596,7 @@ GC_envfile_getenv(struct mgc_arena *mctx, const char *name)
     /* A sanity check. */
     return NULL;
   }
-  for (end_of_content = p + GC_envfile_length;
+  for (end_of_content = p + mctx->_envfile_length;
        ADDR_LT((ptr_t)p, (ptr_t)end_of_content); p += strlen(p) + 1) {
     if (strncmp(p, name, namelen) == 0 && *(p += namelen) == '=') {
       /* The match is found; skip "=". */
@@ -614,7 +614,7 @@ GC_envfile_getenv(struct mgc_arena *mctx, const char *name)
 GC_INNER int
 GC_is_init_called_ctx(struct mgc_arena *mctx)
 {
-  return (int)GC_is_initialized;
+  return (int)mctx->_is_initialized;
 }
 
 
@@ -728,7 +728,7 @@ GC_init_ctx(struct mgc_arena *mctx)
   word initial_heap_sz;
   IF_CANCEL(int cancel_state;)
 
-  if (LIKELY(GC_is_initialized))
+  if (LIKELY(mctx->_is_initialized))
     return;
 
 #ifdef GC_INITIAL_HEAP_SIZE
@@ -749,8 +749,8 @@ GC_init_ctx(struct mgc_arena *mctx)
   LOCK();
 #endif
 #ifdef DYNAMIC_POINTER_MASK
-  if (0 == GC_pointer_mask)
-    GC_pointer_mask = GC_WORD_MAX;
+  if (0 == mctx->_pointer_mask)
+    mctx->_pointer_mask = GC_WORD_MAX;
 #endif
   GC_setpagesize(mctx);
 #if defined(MSWIN32) && !defined(GC_WINNT)
@@ -829,7 +829,7 @@ GC_init_ctx(struct mgc_arena *mctx)
   }
 #endif
   if (GETENV("GC_DONT_GC") != NULL) {
-    GC_dont_gc = 1;
+    mctx->dont_gc = 1;
   }
 #if !defined(SMALL_CONFIG) && !defined(GC_PRINT_BACK_HEIGHT)
   if (GETENV("GC_PRINT_BACK_HEIGHT") != NULL) {
@@ -847,7 +847,7 @@ GC_init_ctx(struct mgc_arena *mctx)
 
       if (ADDR(p) < 0x1000)
         WARN("Unlikely trace address: %p\n", p);
-      GC_trace_ptr = p;
+      mctx->_trace_ptr = p;
 #endif
     }
   }
@@ -870,7 +870,7 @@ GC_init_ctx(struct mgc_arena *mctx)
       int full_freq = atoi(str);
 
       if (full_freq > 0)
-        GC_full_freq = full_freq;
+        mctx->full_freq = full_freq;
     }
   }
 #ifndef NO_BLACK_LISTING
@@ -897,7 +897,7 @@ GC_init_ctx(struct mgc_arena *mctx)
       int space_divisor = atoi(str);
 
       if (space_divisor > 0)
-        GC_free_space_divisor = (unsigned)space_divisor;
+        mctx->free_space_divisor = (unsigned)space_divisor;
     }
   }
 #ifdef USE_MUNMAP
@@ -934,9 +934,9 @@ GC_init_ctx(struct mgc_arena *mctx)
     if (str != NULL) {
       if (str[0] == '0' && str[1] == '\0') {
         /* "0" is used to turn off the mode. */
-        GC_use_entire_heap = FALSE;
+        mctx->use_entire_heap = FALSE;
       } else {
-        GC_use_entire_heap = TRUE;
+        mctx->use_entire_heap = TRUE;
       }
     }
   }
@@ -945,11 +945,13 @@ GC_init_ctx(struct mgc_arena *mctx)
 #if ALIGNMENT > GC_DS_TAGS
   /* Adjust normal object descriptor for extra allocation. */
   if (EXTRA_BYTES != 0)
-    GC_obj_kinds[NORMAL].ok_descriptor
+    mctx->obj_kinds[NORMAL].ok_descriptor
         = ((~(word)ALIGNMENT) + 1) | GC_DS_LENGTH;
 #endif
-  GC_exclude_static_roots_inner(mctx, beginGC_arrays, endGC_arrays);
-  GC_exclude_static_roots_inner(mctx, beginGC_obj_kinds, endGC_obj_kinds);
+  /* Exclude the arena object itself from root scanning: a statically
+     allocated arena (e.g. the compat layer's) would otherwise have its
+     heap metadata scanned as static roots. */
+  GC_exclude_static_roots_inner(mctx, (ptr_t)mctx, (ptr_t)(mctx + 1));
   if (NULL == GC_stackbottom) {
     GC_stackbottom = GC_get_main_stack_base(mctx);
   } else {
@@ -1020,8 +1022,8 @@ GC_init_ctx(struct mgc_arena *mctx)
       if (max_heap_sz < initial_heap_sz || GC_WORD_MAX == max_heap_sz) {
         WARN("Bad maximum heap size %s - ignoring\n", str);
       } else {
-        if (0 == GC_max_retries)
-          GC_max_retries = 2;
+        if (0 == mctx->max_retries)
+          mctx->max_retries = 2;
         GC_set_max_heap_size_ctx(mctx, max_heap_sz);
       }
     }
@@ -1031,7 +1033,7 @@ GC_init_ctx(struct mgc_arena *mctx)
       GC_err_printf("Can't start up: not enough memory\n");
       EXIT();
     } else {
-      GC_requested_heapsize += initial_heap_sz;
+      mctx->_requested_heapsize += initial_heap_sz;
     }
   }
 #ifndef NO_ALL_INTERIOR_POINTERS
@@ -1046,12 +1048,12 @@ GC_init_ctx(struct mgc_arena *mctx)
   }
 #endif
   GC_init_size_map(mctx);
-  GC_is_initialized = TRUE;
+  mctx->_is_initialized = TRUE;
   COND_DUMP;
   /* Get black list set up and/or the incremental GC started. */
   if (!GC_dont_precollect || GC_incremental) {
 #if defined(DYNAMIC_LOADING) && defined(DARWIN)
-    GC_ASSERT(0 == GC_bytes_allocd);
+    GC_ASSERT(0 == mctx->_bytes_allocd);
 #endif
     GC_gcollect_inner();
   }
@@ -1097,15 +1099,18 @@ GC_INNER void
 GC_deinit_ctx(struct mgc_arena *mctx)
 {
   /* Prevent duplicate resource close. */
-  if (!GC_is_initialized)
+  if (!mctx->_is_initialized)
     return;
 
-  BZERO(&GC_arrays, sizeof(GC_arrays)); /*< clears GC_is_initialized */
-  GC_gc_no = 0;
-  GC_dont_gc = FALSE;
-  GC_non_gc_bytes = 0;
+  /* Zero the former GC_arrays block (the flattened fields from
+     _heapsize up to obj_kinds); clears _is_initialized as well. */
+  BZERO(&mctx->_heapsize, offsetof(struct mgc_arena, obj_kinds)
+                              - offsetof(struct mgc_arena, _heapsize));
+  mctx->gc_no = 0;
+  mctx->dont_gc = FALSE;
+  mctx->non_gc_bytes = 0;
   GC_reset_obj_kinds(mctx);
-  GC_n_mark_procs = GC_RESERVED_MARK_PROCS;
+  mctx->n_mark_procs = GC_RESERVED_MARK_PROCS;
   GC_reset_freelist(mctx);
 }
 #endif
@@ -1613,10 +1618,10 @@ GC_INNER void
 GC_disable_inner(struct mgc_arena *mctx)
 {
 #ifndef NO_WARN_HEAP_GROW_WHEN_GC_DISABLED
-  if (!GC_dont_gc)
-    GC_heapsize_on_gc_disable = GC_heapsize;
+  if (!mctx->dont_gc)
+    mctx->_heapsize_on_gc_disable = mctx->_heapsize;
 #endif
-  GC_dont_gc++;
+  mctx->dont_gc++;
 }
 
 GC_INNER void
@@ -1641,20 +1646,20 @@ GC_finish_and_disable_ctx(struct mgc_arena *mctx)
 GC_INNER int
 GC_is_disabled_ctx(struct mgc_arena *mctx)
 {
-  return GC_dont_gc != 0;
+  return mctx->dont_gc != 0;
 }
 
 GC_INNER void
 GC_enable_inner(struct mgc_arena *mctx)
 {
   /* Ensure no counter underflow. */
-  GC_ASSERT(GC_dont_gc != 0);
+  GC_ASSERT(mctx->dont_gc != 0);
 
-  GC_dont_gc--;
+  mctx->dont_gc--;
 #ifndef NO_WARN_HEAP_GROW_WHEN_GC_DISABLED
-  if (!GC_dont_gc && GC_heapsize > GC_heapsize_on_gc_disable)
+  if (!mctx->dont_gc && mctx->_heapsize > mctx->_heapsize_on_gc_disable)
     WARN("Heap grown by %" WARN_PRIuPTR " KiB while GC was disabled\n",
-         (GC_heapsize - GC_heapsize_on_gc_disable) >> 10);
+         (mctx->_heapsize - mctx->_heapsize_on_gc_disable) >> 10);
 #endif
 }
 
@@ -1695,7 +1700,7 @@ GC_new_free_list_ctx(struct mgc_arena *mctx)
 GC_INNER unsigned
 GC_new_kind_inner_ctx(struct mgc_arena *mctx, void **fl, GC_word descr, int adjust, int clear)
 {
-  unsigned result = GC_n_kinds;
+  unsigned result = mctx->n_kinds;
 
   GC_ASSERT(NONNULL_ARG_NOT_NULL(fl));
   GC_ASSERT(!adjust || 1 == adjust);
@@ -1708,12 +1713,12 @@ GC_new_kind_inner_ctx(struct mgc_arena *mctx, void **fl, GC_word descr, int adju
   GC_ASSERT(1 == clear || (0 == descr && !adjust && !clear));
   if (result < MAXOBJKINDS) {
     GC_ASSERT(result > 0);
-    GC_n_kinds++;
-    GC_obj_kinds[result].ok_freelist = fl;
-    GC_obj_kinds[result].ok_reclaim_list = 0;
-    GC_obj_kinds[result].ok_descriptor = descr;
-    GC_obj_kinds[result].ok_relocate_descr = adjust != 0;
-    GC_obj_kinds[result].ok_init = clear != 0;
+    mctx->n_kinds++;
+    mctx->obj_kinds[result].ok_freelist = fl;
+    mctx->obj_kinds[result].ok_reclaim_list = 0;
+    mctx->obj_kinds[result].ok_descriptor = descr;
+    mctx->obj_kinds[result].ok_relocate_descr = adjust != 0;
+    mctx->obj_kinds[result].ok_init = clear != 0;
   } else {
     ABORT("Too many kinds");
   }
@@ -1734,12 +1739,12 @@ GC_new_kind_ctx(struct mgc_arena *mctx, void **fl, GC_word descr, int adjust, in
 GC_INNER unsigned
 GC_new_proc_inner_ctx(struct mgc_arena *mctx, GC_mark_proc proc)
 {
-  unsigned result = GC_n_mark_procs;
+  unsigned result = mctx->n_mark_procs;
 
   GC_ASSERT(NONNULL_PROC_NOT_ZERO(proc));
   if (result < GC_MAX_MARK_PROCS) {
-    GC_n_mark_procs++;
-    GC_mark_procs[result] = proc;
+    mctx->n_mark_procs++;
+    mctx->_mark_procs[result] = proc;
   } else {
     ABORT("Too many mark procedures");
   }
@@ -1792,7 +1797,7 @@ GC_INNER void *
 GC_call_with_gc_active_ctx(struct mgc_arena *mctx, GC_fn_type fn, void *client_data)
 {
   struct GC_traced_stack_sect_s stacksect;
-  GC_ASSERT(GC_is_initialized);
+  GC_ASSERT(mctx->_is_initialized);
 
   /*
    * Adjust our stack bottom pointer (this could happen if
@@ -1803,7 +1808,7 @@ GC_call_with_gc_active_ctx(struct mgc_arena *mctx, GC_fn_type fn, void *client_d
   if (HOTTER_THAN(GC_stackbottom, stacksect.saved_stack_ptr))
     GC_stackbottom = stacksect.saved_stack_ptr;
 
-  if (NULL == GC_blocked_sp) {
+  if (NULL == mctx->_blocked_sp) {
     /* We are not inside `GC_do_blocking()` - do nothing more. */
     client_data = (*(GC_fn_type volatile *)&fn)(client_data);
     /* Prevent treating the above as a tail call. */
@@ -1812,18 +1817,18 @@ GC_call_with_gc_active_ctx(struct mgc_arena *mctx, GC_fn_type fn, void *client_d
   }
 
   /* Setup new "stack section". */
-  stacksect.saved_stack_ptr = GC_blocked_sp;
-  stacksect.prev = GC_traced_stack_sect;
-  GC_blocked_sp = NULL;
-  GC_traced_stack_sect = &stacksect;
+  stacksect.saved_stack_ptr = mctx->_blocked_sp;
+  stacksect.prev = mctx->_traced_stack_sect;
+  mctx->_blocked_sp = NULL;
+  mctx->_traced_stack_sect = &stacksect;
 
   client_data = (*(GC_fn_type volatile *)&fn)(client_data);
-  GC_ASSERT(NULL == GC_blocked_sp);
-  GC_ASSERT(GC_traced_stack_sect == &stacksect);
+  GC_ASSERT(NULL == mctx->_blocked_sp);
+  GC_ASSERT(mctx->_traced_stack_sect == &stacksect);
 
   /* Restore original "stack section". */
-  GC_traced_stack_sect = stacksect.prev;
-  GC_blocked_sp = stacksect.saved_stack_ptr;
+  mctx->_traced_stack_sect = stacksect.prev;
+  mctx->_blocked_sp = stacksect.saved_stack_ptr;
 
   return client_data; /*< result */
 }
@@ -1833,16 +1838,16 @@ STATIC void
 GC_do_blocking_inner(struct mgc_arena *mctx, ptr_t data, void *context)
 {
   UNUSED_ARG(context);
-  GC_ASSERT(GC_is_initialized);
-  GC_ASSERT(NULL == GC_blocked_sp);
-  GC_blocked_sp = GC_approx_sp(mctx);
+  GC_ASSERT(mctx->_is_initialized);
+  GC_ASSERT(NULL == mctx->_blocked_sp);
+  mctx->_blocked_sp = GC_approx_sp(mctx);
 
   ((struct blocking_data *)data)->client_data /*< result */
       = ((struct blocking_data *)data)
             ->fn(((struct blocking_data *)data)->client_data);
 
-  GC_ASSERT(GC_blocked_sp != NULL);
-  GC_blocked_sp = NULL;
+  GC_ASSERT(mctx->_blocked_sp != NULL);
+  mctx->_blocked_sp = NULL;
 }
 
 GC_API void GC_CALL
@@ -1850,8 +1855,8 @@ GC_set_stackbottom(void *gc_thread_handle, const struct GC_stack_base *sb)
 {
   GC_ASSERT(sb->mem_base != NULL);
   GC_ASSERT(NULL == gc_thread_handle || &GC_stackbottom == gc_thread_handle);
-  GC_ASSERT(NULL == GC_blocked_sp
-            && NULL == GC_traced_stack_sect); /*< for now */
+  GC_ASSERT(NULL == mctx->_blocked_sp
+            && NULL == mctx->_traced_stack_sect); /*< for now */
   UNUSED_ARG(gc_thread_handle);
 
   GC_stackbottom = (char *)sb->mem_base;
@@ -1860,7 +1865,7 @@ GC_set_stackbottom(void *gc_thread_handle, const struct GC_stack_base *sb)
 GC_API void *GC_CALL
 GC_get_my_stackbottom(struct GC_stack_base *sb)
 {
-  GC_ASSERT(GC_is_initialized);
+  GC_ASSERT(mctx->_is_initialized);
   sb->mem_base = GC_stackbottom;
   return &GC_stackbottom; /*< `gc_thread_handle` */
 }
@@ -1883,8 +1888,8 @@ GC_get_memory_use_ctx(struct mgc_arena *mctx)
   word bytes;
 
   READER_LOCK();
-  GC_ASSERT(GC_heapsize >= GC_large_free_bytes);
-  bytes = GC_heapsize - GC_large_free_bytes;
+  GC_ASSERT(mctx->_heapsize >= mctx->_large_free_bytes);
+  bytes = mctx->_heapsize - mctx->_large_free_bytes;
   READER_UNLOCK();
   return bytes;
 }
@@ -1894,7 +1899,7 @@ GC_get_memory_use_ctx(struct mgc_arena *mctx)
 GC_INNER GC_word
 GC_get_gc_no_ctx(struct mgc_arena *mctx)
 {
-  return GC_gc_no;
+  return mctx->gc_no;
 }
 
 GC_API void GC_CALL
@@ -2011,7 +2016,7 @@ GC_set_all_interior_pointers_ctx(struct mgc_arena *mctx, int value)
     ABORT("All-interior-pointers mode is unsupported");
 #else
   GC_all_interior_pointers = value ? 1 : 0;
-  if (GC_is_initialized) {
+  if (mctx->_is_initialized) {
     /*
      * It is not recommended to change `GC_all_interior_pointers` value
      * after the collector is initialized but it seems it could work
@@ -2041,13 +2046,13 @@ GC_set_finalize_on_demand_ctx(struct mgc_arena *mctx, int value)
   /* Note: -1 was used to retrieve old value in gc-7.2. */
   GC_ASSERT(value != -1);
   /* `value` is of boolean type. */
-  GC_finalize_on_demand = value;
+  mctx->finalize_on_demand = value;
 }
 
 GC_INNER int
 GC_get_finalize_on_demand_ctx(struct mgc_arena *mctx)
 {
-  return GC_finalize_on_demand;
+  return mctx->finalize_on_demand;
 }
 
 GC_INNER void
@@ -2056,13 +2061,13 @@ GC_set_java_finalization_ctx(struct mgc_arena *mctx, int value)
   /* Note: -1 was used to retrieve old value in gc-7.2. */
   GC_ASSERT(value != -1);
   /* `value` is of boolean type. */
-  GC_java_finalization = value;
+  mctx->java_finalization = value;
 }
 
 GC_INNER int
 GC_get_java_finalization_ctx(struct mgc_arena *mctx)
 {
-  return GC_java_finalization;
+  return mctx->java_finalization;
 }
 
 GC_INNER void
@@ -2071,13 +2076,13 @@ GC_set_dont_expand_ctx(struct mgc_arena *mctx, int value)
   /* Note: -1 was used to retrieve old value in gc-7.2. */
   GC_ASSERT(value != -1);
   /* `value` is of boolean type. */
-  GC_dont_expand = value;
+  mctx->dont_expand = value;
 }
 
 GC_INNER int
 GC_get_dont_expand_ctx(struct mgc_arena *mctx)
 {
-  return GC_dont_expand;
+  return mctx->dont_expand;
 }
 
 GC_INNER void
@@ -2086,38 +2091,38 @@ GC_set_no_dls_ctx(struct mgc_arena *mctx, int value)
   /* Note: -1 was used to retrieve old value in gc-7.2. */
   GC_ASSERT(value != -1);
   /* `value` is of boolean type. */
-  GC_no_dls = value;
+  mctx->no_dls = value;
 }
 
 GC_INNER int
 GC_get_no_dls_ctx(struct mgc_arena *mctx)
 {
-  return GC_no_dls;
+  return mctx->no_dls;
 }
 
 GC_INNER void
 GC_set_non_gc_bytes_ctx(struct mgc_arena *mctx, GC_word value)
 {
-  GC_non_gc_bytes = value;
+  mctx->non_gc_bytes = value;
 }
 
 GC_INNER GC_word
 GC_get_non_gc_bytes_ctx(struct mgc_arena *mctx)
 {
-  return GC_non_gc_bytes;
+  return mctx->non_gc_bytes;
 }
 
 GC_INNER void
 GC_set_free_space_divisor_ctx(struct mgc_arena *mctx, GC_word value)
 {
   GC_ASSERT(value > 0);
-  GC_free_space_divisor = value;
+  mctx->free_space_divisor = value;
 }
 
 GC_INNER GC_word
 GC_get_free_space_divisor_ctx(struct mgc_arena *mctx)
 {
-  return GC_free_space_divisor;
+  return mctx->free_space_divisor;
 }
 
 GC_INNER void
@@ -2125,13 +2130,13 @@ GC_set_max_retries_ctx(struct mgc_arena *mctx, GC_word value)
 {
   /* Note: -1 was used to retrieve old value in gc-7.2. */
   GC_ASSERT((GC_signed_word)value != -1);
-  GC_max_retries = value;
+  mctx->max_retries = value;
 }
 
 GC_INNER GC_word
 GC_get_max_retries_ctx(struct mgc_arena *mctx)
 {
-  return GC_max_retries;
+  return mctx->max_retries;
 }
 
 GC_API void GC_CALL
@@ -2153,13 +2158,13 @@ GC_INNER void
 GC_set_full_freq_ctx(struct mgc_arena *mctx, int value)
 {
   GC_ASSERT(value >= 0);
-  GC_full_freq = value;
+  mctx->full_freq = value;
 }
 
 GC_INNER int
 GC_get_full_freq_ctx(struct mgc_arena *mctx)
 {
-  return GC_full_freq;
+  return mctx->full_freq;
 }
 
 GC_INNER void
@@ -2167,13 +2172,13 @@ GC_set_time_limit_ctx(struct mgc_arena *mctx, unsigned long value)
 {
   /* Note: -1 was used to retrieve old value in gc-7.2. */
   GC_ASSERT((long)value != -1L);
-  GC_time_limit = value;
+  mctx->time_limit = value;
 }
 
 GC_INNER unsigned long
 GC_get_time_limit_ctx(struct mgc_arena *mctx)
 {
-  return GC_time_limit;
+  return mctx->time_limit;
 }
 
 GC_API void GC_CALL

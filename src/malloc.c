@@ -60,7 +60,7 @@ GC_alloc_large(struct mgc_arena *mctx, size_t lb_adjusted, int kind, unsigned fl
   ptr_t result;
 
   GC_ASSERT(I_HOLD_LOCK());
-  if (UNLIKELY(!GC_is_initialized)) {
+  if (UNLIKELY(!mctx->_is_initialized)) {
     UNLOCK(); /*< just to unset `GC_lock_holder` */
     GC_init_ctx(mctx);
     LOCK();
@@ -69,7 +69,7 @@ GC_alloc_large(struct mgc_arena *mctx, size_t lb_adjusted, int kind, unsigned fl
   n_blocks = OBJ_SZ_TO_BLOCKS_CHECKED(SIZET_SAT_ADD(lb_adjusted, align_m1));
 
   /* Do our share of marking work. */
-  if (GC_incremental && !GC_dont_gc) {
+  if (GC_incremental && !mctx->dont_gc) {
     GC_collect_a_little_inner(mctx, n_blocks);
   }
 
@@ -91,11 +91,11 @@ GC_alloc_large(struct mgc_arena *mctx, size_t lb_adjusted, int kind, unsigned fl
     h = GC_allochblk(mctx, lb_adjusted, kind, flags, align_m1);
   }
 
-  GC_bytes_allocd += lb_adjusted;
+  mctx->_bytes_allocd += lb_adjusted;
   if (lb_adjusted > HBLKSIZE) {
-    GC_large_allocd_bytes += HBLKSIZE * OBJ_SZ_TO_BLOCKS(lb_adjusted);
-    if (GC_large_allocd_bytes > GC_max_large_allocd_bytes)
-      GC_max_large_allocd_bytes = GC_large_allocd_bytes;
+    mctx->_large_allocd_bytes += HBLKSIZE * OBJ_SZ_TO_BLOCKS(lb_adjusted);
+    if (mctx->_large_allocd_bytes > mctx->_max_large_allocd_bytes)
+      mctx->_max_large_allocd_bytes = mctx->_large_allocd_bytes;
   }
   /* FIXME: Do we need some way to reset `GC_max_large_allocd_bytes`? */
   result = h->hb_body;
@@ -117,7 +117,7 @@ GC_alloc_large_and_clear(struct mgc_arena *mctx, size_t lb_adjusted, int kind, u
   GC_ASSERT(I_HOLD_LOCK());
   result = GC_alloc_large(mctx, lb_adjusted, kind, flags, 0 /* `align_m1` */);
   if (LIKELY(result != NULL)
-      && (GC_debugging_started || GC_obj_kinds[kind].ok_init)) {
+      && (mctx->_debugging_started || mctx->obj_kinds[kind].ok_init)) {
     /* Clear the whole block, in case of `GC_realloc` call. */
     BZERO(result, HBLKSIZE * OBJ_SZ_TO_BLOCKS(lb_adjusted));
   }
@@ -145,15 +145,15 @@ GC_extend_size_map(struct mgc_arena *mctx, size_t i)
   size_t number_of_objs;
 
   GC_ASSERT(I_HOLD_LOCK());
-  GC_ASSERT(0 == GC_size_map[i]);
-  if (0 == GC_size_map[smaller_than_i]) {
+  GC_ASSERT(0 == mctx->_size_map[i]);
+  if (0 == mctx->_size_map[smaller_than_i]) {
     low_limit = byte_sz - (byte_sz >> 2); /*< much smaller than `i` */
     lg = original_lg;
-    while (GC_size_map[low_limit] != 0)
+    while (mctx->_size_map[low_limit] != 0)
       low_limit++;
   } else {
     low_limit = smaller_than_i + 1;
-    while (GC_size_map[low_limit] != 0)
+    while (mctx->_size_map[low_limit] != 0)
       low_limit++;
 
     lg = ALLOC_REQUEST_GRANS(low_limit);
@@ -184,29 +184,29 @@ GC_extend_size_map(struct mgc_arena *mctx, size_t i)
   byte_sz = GRANULES_TO_BYTES(lg) - EXTRA_BYTES;
 
   for (; low_limit <= byte_sz; low_limit++)
-    GC_size_map[low_limit] = lg;
+    mctx->_size_map[low_limit] = lg;
 }
 
 STATIC void *
 GC_generic_malloc_inner_small(struct mgc_arena *mctx, size_t lb, int kind)
 {
-  struct obj_kind *ok = &GC_obj_kinds[kind];
-  size_t lg = GC_size_map[lb];
+  struct obj_kind *ok = &mctx->obj_kinds[kind];
+  size_t lg = mctx->_size_map[lb];
   void **opp = &ok->ok_freelist[lg];
   void *op = *opp;
 
   GC_ASSERT(I_HOLD_LOCK());
   if (UNLIKELY(NULL == op)) {
     if (0 == lg) {
-      if (UNLIKELY(!GC_is_initialized)) {
+      if (UNLIKELY(!mctx->_is_initialized)) {
         UNLOCK(); /*< just to unset `GC_lock_holder` */
         GC_init_ctx(mctx);
         LOCK();
-        lg = GC_size_map[lb];
+        lg = mctx->_size_map[lb];
       }
       if (0 == lg) {
         GC_extend_size_map(mctx, lb);
-        lg = GC_size_map[lb];
+        lg = mctx->_size_map[lb];
         GC_ASSERT(lg != 0);
       }
       /* Retry. */
@@ -223,7 +223,7 @@ GC_generic_malloc_inner_small(struct mgc_arena *mctx, size_t lb, int kind)
   }
   *opp = obj_link(op);
   obj_link(op) = NULL;
-  GC_bytes_allocd += GRANULES_TO_BYTES((word)lg);
+  mctx->_bytes_allocd += GRANULES_TO_BYTES((word)lg);
   return op;
 }
 
@@ -287,7 +287,7 @@ GC_generic_malloc_aligned(struct mgc_arena *mctx, size_t lb, int kind, unsigned 
       lb_adjusted = GRANULES_TO_BYTES(lg);
     }
 
-    init = GC_obj_kinds[kind].ok_init;
+    init = mctx->obj_kinds[kind].ok_init;
     if (LIKELY(align_m1 < GC_GRANULE_BYTES)) {
       align_m1 = 0;
     } else if (align_m1 < HBLKSIZE) {
@@ -296,7 +296,7 @@ GC_generic_malloc_aligned(struct mgc_arena *mctx, size_t lb, int kind, unsigned 
     LOCK();
     result = GC_alloc_large(mctx, lb_adjusted, kind, flags, align_m1);
     if (LIKELY(result != NULL)) {
-      if (GC_debugging_started
+      if (mctx->_debugging_started
           || init
       ) {
         BZERO(result, HBLKSIZE * OBJ_SZ_TO_BLOCKS(lb_adjusted));
@@ -336,8 +336,8 @@ GC_malloc_kind_aligned_global(struct mgc_arena *mctx, size_t lb, int kind, size_
 
     GC_DBG_COLLECT_AT_MALLOC(lb);
     LOCK();
-    lg = GC_size_map[lb];
-    opp = &GC_obj_kinds[kind].ok_freelist[lg];
+    lg = mctx->_size_map[lb];
+    opp = &mctx->obj_kinds[kind].ok_freelist[lg];
     op = *opp;
     if (UNLIKELY(align_m1 >= GC_GRANULE_BYTES)) {
       /* TODO: Avoid linear search. */
@@ -347,12 +347,12 @@ GC_malloc_kind_aligned_global(struct mgc_arena *mctx, size_t lb, int kind, size_
     }
     if (LIKELY(op != NULL)) {
       GC_ASSERT(PTRFREE == kind || NULL == obj_link(op)
-                || (ADDR(obj_link(op)) < GC_greatest_real_heap_addr
-                    && GC_least_real_heap_addr < ADDR(obj_link(op))));
+                || (ADDR(obj_link(op)) < mctx->_greatest_real_heap_addr
+                    && mctx->_least_real_heap_addr < ADDR(obj_link(op))));
       *opp = obj_link(op);
       if (kind != PTRFREE)
         obj_link(op) = NULL;
-      GC_bytes_allocd += GRANULES_TO_BYTES((word)lg);
+      mctx->_bytes_allocd += GRANULES_TO_BYTES((word)lg);
       UNLOCK();
       GC_ASSERT((ADDR(op) & align_m1) == 0);
       return op;
@@ -407,19 +407,19 @@ GC_generic_malloc_uncollectable_ctx(struct mgc_arena *mctx, size_t lb, int kind)
     GC_notify_or_invoke_finalizers(mctx);
     GC_DBG_COLLECT_AT_MALLOC(lb_orig);
     LOCK();
-    lg = GC_size_map[lb];
-    opp = &GC_obj_kinds[kind].ok_freelist[lg];
+    lg = mctx->_size_map[lb];
+    opp = &mctx->obj_kinds[kind].ok_freelist[lg];
     op = *opp;
     if (LIKELY(op != NULL)) {
       *opp = obj_link(op);
       obj_link(op) = NULL;
-      GC_bytes_allocd += GRANULES_TO_BYTES((word)lg);
+      mctx->_bytes_allocd += GRANULES_TO_BYTES((word)lg);
       /*
        * Mark bit was already set on free list.  It will be cleared only
        * temporarily during a collection, as a result of the normal
        * free-list mark bit clearing.
        */
-      GC_non_gc_bytes += GRANULES_TO_BYTES((word)lg);
+      mctx->non_gc_bytes += GRANULES_TO_BYTES((word)lg);
     } else {
       op = GC_generic_malloc_inner_small(mctx, lb, kind);
       if (NULL == op) {
@@ -482,11 +482,11 @@ GC_free_internal(struct mgc_arena *mctx, void *base, const hdr *hhdr, size_t cle
 
   GC_ASSERT(I_HOLD_LOCK());
 #ifdef LOG_ALLOCS
-  GC_log_printf("Free %p after GC #%lu\n", base, (unsigned long)GC_gc_no);
+  GC_log_printf("Free %p after GC #%lu\n", base, (unsigned long)mctx->gc_no);
 #endif
-  GC_bytes_freed += lb;
+  mctx->_bytes_freed += lb;
   if (IS_UNCOLLECTABLE(kind))
-    GC_non_gc_bytes -= lb;
+    mctx->non_gc_bytes -= lb;
 
   /*
    * Ensure the part of object to clear does not overrun the object.
@@ -499,7 +499,7 @@ GC_free_internal(struct mgc_arena *mctx, void *base, const hdr *hhdr, size_t cle
     clear_lb = lb > clear_ofs ? lb - clear_ofs : 0;
 
   if (LIKELY(lg <= MAXOBJGRANULES)) {
-    struct obj_kind *ok = &GC_obj_kinds[kind];
+    struct obj_kind *ok = &mctx->obj_kinds[kind];
     void **flh;
 
     if (ok->ok_init && LIKELY(lb > sizeof(ptr_t))) {
@@ -522,7 +522,7 @@ GC_free_internal(struct mgc_arena *mctx, void *base, const hdr *hhdr, size_t cle
     if (clear_lb > 0)
       BZERO((ptr_t)base + clear_ofs, clear_lb);
     if (lb > HBLKSIZE) {
-      GC_large_allocd_bytes -= HBLKSIZE * OBJ_SZ_TO_BLOCKS(lb);
+      mctx->_large_allocd_bytes -= HBLKSIZE * OBJ_SZ_TO_BLOCKS(lb);
     }
     GC_ASSERT(ADDR(HBLKPTR(base)) == ADDR(hhdr->hb_block));
     GC_freehblk(mctx, hhdr->hb_block);

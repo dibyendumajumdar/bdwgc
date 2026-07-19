@@ -73,16 +73,16 @@ GC_INNER void
 GC_bl_init_no_interiors(struct mgc_arena *mctx)
 {
   GC_ASSERT(I_HOLD_LOCK());
-  if (NULL == GC_incomplete_normal_bl) {
-    GC_old_normal_bl = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
-    GC_incomplete_normal_bl
+  if (NULL == mctx->_incomplete_normal_bl) {
+    mctx->_old_normal_bl = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
+    mctx->_incomplete_normal_bl
         = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
-    if (NULL == GC_old_normal_bl || NULL == GC_incomplete_normal_bl) {
+    if (NULL == mctx->_old_normal_bl || NULL == mctx->_incomplete_normal_bl) {
       GC_err_printf("Insufficient memory for black list\n");
       EXIT();
     }
-    GC_clear_bl(mctx, GC_old_normal_bl);
-    GC_clear_bl(mctx, GC_incomplete_normal_bl);
+    GC_clear_bl(mctx, mctx->_old_normal_bl);
+    GC_clear_bl(mctx, mctx->_incomplete_normal_bl);
   }
 }
 
@@ -90,19 +90,19 @@ GC_INNER void
 GC_bl_init(struct mgc_arena *mctx)
 {
   GC_ASSERT(I_HOLD_LOCK());
-  GC_black_list_spacing = MINHINCR * HBLKSIZE; /*< initial guess */
+  mctx->_black_list_spacing = MINHINCR * HBLKSIZE; /*< initial guess */
   if (!GC_all_interior_pointers) {
     GC_bl_init_no_interiors(mctx);
   }
-  GC_ASSERT(NULL == GC_old_stack_bl && NULL == GC_incomplete_stack_bl);
-  GC_old_stack_bl = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
-  GC_incomplete_stack_bl = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
-  if (NULL == GC_old_stack_bl || NULL == GC_incomplete_stack_bl) {
+  GC_ASSERT(NULL == mctx->_old_stack_bl && NULL == mctx->_incomplete_stack_bl);
+  mctx->_old_stack_bl = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
+  mctx->_incomplete_stack_bl = (word *)GC_scratch_alloc(mctx, sizeof(page_hash_table));
+  if (NULL == mctx->_old_stack_bl || NULL == mctx->_incomplete_stack_bl) {
     GC_err_printf("Insufficient memory for black list\n");
     EXIT();
   }
-  GC_clear_bl(mctx, GC_old_stack_bl);
-  GC_clear_bl(mctx, GC_incomplete_stack_bl);
+  GC_clear_bl(mctx, mctx->_old_stack_bl);
+  GC_clear_bl(mctx, mctx->_incomplete_stack_bl);
 }
 
 static word compute_total_stack_black_listed(struct mgc_arena *mctx);
@@ -110,35 +110,35 @@ static word compute_total_stack_black_listed(struct mgc_arena *mctx);
 GC_INNER void
 GC_promote_black_lists(struct mgc_arena *mctx)
 {
-  word *very_old_normal_bl = GC_old_normal_bl;
-  word *very_old_stack_bl = GC_old_stack_bl;
+  word *very_old_normal_bl = mctx->_old_normal_bl;
+  word *very_old_stack_bl = mctx->_old_stack_bl;
   word total_stack_black_listed; /*< number of bytes on stack blacklist */
 
   GC_ASSERT(I_HOLD_LOCK());
-  GC_old_normal_bl = GC_incomplete_normal_bl;
-  GC_old_stack_bl = GC_incomplete_stack_bl;
+  mctx->_old_normal_bl = mctx->_incomplete_normal_bl;
+  mctx->_old_stack_bl = mctx->_incomplete_stack_bl;
   if (!GC_all_interior_pointers) {
     GC_clear_bl(mctx, very_old_normal_bl);
   }
   GC_clear_bl(mctx, very_old_stack_bl);
-  GC_incomplete_normal_bl = very_old_normal_bl;
-  GC_incomplete_stack_bl = very_old_stack_bl;
+  mctx->_incomplete_normal_bl = very_old_normal_bl;
+  mctx->_incomplete_stack_bl = very_old_stack_bl;
   total_stack_black_listed = compute_total_stack_black_listed(mctx);
   GC_VERBOSE_LOG_PRINTF(
       "%lu bytes in heap blacklisted for interior pointers\n",
       (unsigned long)total_stack_black_listed);
   if (total_stack_black_listed != 0)
-    GC_black_list_spacing
-        = HBLKSIZE * (GC_heapsize / total_stack_black_listed);
-  if (GC_black_list_spacing < 3 * HBLKSIZE)
-    GC_black_list_spacing = 3 * HBLKSIZE;
-  if (GC_black_list_spacing > MAXHINCR * HBLKSIZE) {
+    mctx->_black_list_spacing
+        = HBLKSIZE * (mctx->_heapsize / total_stack_black_listed);
+  if (mctx->_black_list_spacing < 3 * HBLKSIZE)
+    mctx->_black_list_spacing = 3 * HBLKSIZE;
+  if (mctx->_black_list_spacing > MAXHINCR * HBLKSIZE) {
     /*
      * Make it easier to allocate really huge blocks, which otherwise may
      * have problems with nonuniform blacklist distributions.
      * This way we should always succeed immediately after growing the heap.
      */
-    GC_black_list_spacing = MAXHINCR * HBLKSIZE;
+    mctx->_black_list_spacing = MAXHINCR * HBLKSIZE;
   }
 }
 
@@ -146,9 +146,9 @@ GC_INNER void
 GC_unpromote_black_lists(struct mgc_arena *mctx)
 {
   if (!GC_all_interior_pointers) {
-    GC_copy_bl(mctx, GC_old_normal_bl, GC_incomplete_normal_bl);
+    GC_copy_bl(mctx, mctx->_old_normal_bl, mctx->_incomplete_normal_bl);
   }
-  GC_copy_bl(mctx, GC_old_stack_bl, GC_incomplete_stack_bl);
+  GC_copy_bl(mctx, mctx->_old_stack_bl, mctx->_incomplete_stack_bl);
 }
 
 /*
@@ -166,16 +166,16 @@ GC_add_to_black_list_normal(struct mgc_arena *mctx, ptr_t p)
 #  endif
 {
   GC_ASSERT(I_HOLD_LOCK());
-  if (GC_modws_valid_offsets[ADDR(p) & (sizeof(ptr_t) - 1)]) {
+  if (mctx->_modws_valid_offsets[ADDR(p) & (sizeof(ptr_t) - 1)]) {
     size_t index = PHT_HASH(p);
 
-    if (NULL == HDR(p) || get_pht_entry_from_index(GC_old_normal_bl, index)) {
+    if (NULL == HDR(p) || get_pht_entry_from_index(mctx->_old_normal_bl, index)) {
 #  ifdef PRINT_BLACK_LIST
-      if (!get_pht_entry_from_index(GC_incomplete_normal_bl, index)) {
+      if (!get_pht_entry_from_index(mctx->_incomplete_normal_bl, index)) {
         GC_print_blacklisted_ptr(mctx, p, source, "normal");
       }
 #  endif
-      backlist_set_pht_entry_from_index(GC_incomplete_normal_bl, index);
+      backlist_set_pht_entry_from_index(mctx->_incomplete_normal_bl, index);
     } else {
       /*
        * This is probably just an interior pointer to an allocated object,
@@ -196,13 +196,13 @@ GC_add_to_black_list_stack(struct mgc_arena *mctx, ptr_t p)
   size_t index = PHT_HASH(p);
 
   GC_ASSERT(I_HOLD_LOCK());
-  if (NULL == HDR(p) || get_pht_entry_from_index(GC_old_stack_bl, index)) {
+  if (NULL == HDR(p) || get_pht_entry_from_index(mctx->_old_stack_bl, index)) {
 #  ifdef PRINT_BLACK_LIST
-    if (!get_pht_entry_from_index(GC_incomplete_stack_bl, index)) {
+    if (!get_pht_entry_from_index(mctx->_incomplete_stack_bl, index)) {
       GC_print_blacklisted_ptr(mctx, p, source, "stack");
     }
 #  endif
-    backlist_set_pht_entry_from_index(GC_incomplete_stack_bl, index);
+    backlist_set_pht_entry_from_index(mctx->_incomplete_stack_bl, index);
   }
 }
 
@@ -219,20 +219,20 @@ GC_is_black_listed_ctx(struct mgc_arena *mctx, struct GC_hblk_s *h, size_t len)
   size_t i, nblocks;
 
   if (!GC_all_interior_pointers
-      && (get_pht_entry_from_index(GC_old_normal_bl, index)
-          || get_pht_entry_from_index(GC_incomplete_normal_bl, index))) {
+      && (get_pht_entry_from_index(mctx->_old_normal_bl, index)
+          || get_pht_entry_from_index(mctx->_incomplete_normal_bl, index))) {
     return h + 1;
   }
 
   nblocks = divHBLKSZ(len);
   for (i = 0;;) {
-    if (0 == GC_old_stack_bl[divWORDSZ(index)]
-        && 0 == GC_incomplete_stack_bl[divWORDSZ(index)]) {
+    if (0 == mctx->_old_stack_bl[divWORDSZ(index)]
+        && 0 == mctx->_incomplete_stack_bl[divWORDSZ(index)]) {
       /* An easy case. */
       i += CPP_WORDSZ - modWORDSZ(index);
     } else {
-      if (get_pht_entry_from_index(GC_old_stack_bl, index)
-          || get_pht_entry_from_index(GC_incomplete_stack_bl, index)) {
+      if (get_pht_entry_from_index(mctx->_old_stack_bl, index)
+          || get_pht_entry_from_index(mctx->_incomplete_stack_bl, index)) {
         return &h[i + 1];
       }
       i++;
@@ -259,7 +259,7 @@ GC_number_stack_black_listed(struct mgc_arena *mctx, struct hblk *start, struct 
   for (h = start; ADDR_LT((ptr_t)h, (ptr_t)endp1); h++) {
     size_t index = PHT_HASH(h);
 
-    if (get_pht_entry_from_index(GC_old_stack_bl, index))
+    if (get_pht_entry_from_index(mctx->_old_stack_bl, index))
       result++;
   }
   return result;
@@ -272,9 +272,9 @@ compute_total_stack_black_listed(struct mgc_arena *mctx)
   size_t i;
   word total = 0;
 
-  for (i = 0; i < GC_n_heap_sects; i++) {
-    struct hblk *start = (struct hblk *)GC_heap_sects[i].hs_start;
-    struct hblk *endp1 = start + divHBLKSZ(GC_heap_sects[i].hs_bytes);
+  for (i = 0; i < mctx->_n_heap_sects; i++) {
+    struct hblk *start = (struct hblk *)mctx->_heap_sects[i].hs_start;
+    struct hblk *endp1 = start + divHBLKSZ(mctx->_heap_sects[i].hs_bytes);
 
     total += GC_number_stack_black_listed(mctx, start, endp1);
   }

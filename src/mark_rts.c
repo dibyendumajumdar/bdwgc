@@ -33,8 +33,8 @@ GC_compute_root_size(struct mgc_arena *mctx)
   size_t i;
   word size = 0;
 
-  for (i = 0; i < n_root_sets; i++) {
-    size += (word)(GC_static_roots[i].r_end - GC_static_roots[i].r_start);
+  for (i = 0; i < mctx->_n_root_sets; i++) {
+    size += (word)(mctx->_static_roots[i].r_end - mctx->_static_roots[i].r_start);
   }
   return size;
 }
@@ -65,7 +65,7 @@ GC_roots_present(struct mgc_arena *mctx, ptr_t b)
 
   GC_ASSERT(I_HOLD_READER_LOCK());
   h = rt_hash(mctx, b);
-  for (p = GC_root_index[h]; p != NULL; p = p->r_next) {
+  for (p = mctx->_root_index[h]; p != NULL; p = p->r_next) {
     if (p->r_start == (ptr_t)b)
       break;
   }
@@ -78,15 +78,15 @@ add_roots_to_index(struct mgc_arena *mctx, struct roots *p)
 {
   size_t h = rt_hash(mctx, p->r_start);
 
-  p->r_next = GC_root_index[h];
-  GC_root_index[h] = p;
+  p->r_next = mctx->_root_index[h];
+  mctx->_root_index[h] = p;
 }
 #endif /* !ANY_MSWIN */
 
 GC_INNER void
 GC_add_roots_ctx(struct mgc_arena *mctx, void *b, void *e)
 {
-  if (UNLIKELY(!GC_is_initialized))
+  if (UNLIKELY(!mctx->_is_initialized))
     GC_init_ctx(mctx);
   LOCK();
   GC_add_roots_inner(mctx, (ptr_t)b, (ptr_t)e, FALSE);
@@ -116,44 +116,44 @@ GC_add_roots_inner(struct mgc_arena *mctx, ptr_t b, ptr_t e, GC_bool tmp)
     size_t i;
     struct roots *old = NULL; /*< initialized to prevent warning */
 
-    for (i = 0; i < n_root_sets; i++) {
-      old = GC_static_roots + i;
+    for (i = 0; i < mctx->_n_root_sets; i++) {
+      old = mctx->_static_roots + i;
       if (ADDR_GE(old->r_end, b) && ADDR_GE(e, old->r_start)) {
         if (ADDR_LT(b, old->r_start)) {
-          GC_root_size += (word)(old->r_start - b);
+          mctx->_root_size += (word)(old->r_start - b);
           old->r_start = b;
         }
         if (ADDR_LT(old->r_end, e)) {
-          GC_root_size += (word)(e - old->r_end);
+          mctx->_root_size += (word)(e - old->r_end);
           old->r_end = e;
         }
         old->r_tmp &= tmp;
         break;
       }
     }
-    if (i < n_root_sets) {
+    if (i < mctx->_n_root_sets) {
       /* Merge other overlapping intervals. */
       struct roots *other;
 
-      for (i++; i < n_root_sets; i++) {
-        other = GC_static_roots + i;
+      for (i++; i < mctx->_n_root_sets; i++) {
+        other = mctx->_static_roots + i;
         b = other->r_start;
         e = other->r_end;
         if (ADDR_GE(old->r_end, b) && ADDR_GE(e, old->r_start)) {
           if (ADDR_LT(b, old->r_start)) {
-            GC_root_size += (word)(old->r_start - b);
+            mctx->_root_size += (word)(old->r_start - b);
             old->r_start = b;
           }
           if (ADDR_LT(old->r_end, e)) {
-            GC_root_size += (word)(e - old->r_end);
+            mctx->_root_size += (word)(e - old->r_end);
             old->r_end = e;
           }
           old->r_tmp &= other->r_tmp;
           /* Delete this entry. */
-          GC_root_size -= (word)(other->r_end - other->r_start);
-          other->r_start = GC_static_roots[n_root_sets - 1].r_start;
-          other->r_end = GC_static_roots[n_root_sets - 1].r_end;
-          n_root_sets--;
+          mctx->_root_size -= (word)(other->r_end - other->r_start);
+          other->r_start = mctx->_static_roots[mctx->_n_root_sets - 1].r_start;
+          other->r_end = mctx->_static_roots[mctx->_n_root_sets - 1].r_end;
+          mctx->_n_root_sets--;
         }
       }
       return;
@@ -171,7 +171,7 @@ GC_add_roots_inner(struct mgc_arena *mctx, ptr_t b, ptr_t e, GC_bool tmp)
       }
       if (old->r_tmp == tmp || !tmp) {
         /* Extend the existing root. */
-        GC_root_size += (word)(e - old->r_end);
+        mctx->_root_size += (word)(e - old->r_end);
         old->r_end = e;
         old->r_tmp = tmp;
         return;
@@ -180,36 +180,36 @@ GC_add_roots_inner(struct mgc_arena *mctx, ptr_t b, ptr_t e, GC_bool tmp)
     }
   }
 #endif
-  if (n_root_sets == MAX_ROOT_SETS) {
+  if (mctx->_n_root_sets == MAX_ROOT_SETS) {
     ABORT("Too many root sets");
   }
 
 #ifdef DEBUG_ADD_DEL_ROOTS
   GC_log_printf("Adding data root section %u: %p .. %p%s\n",
-                (unsigned)n_root_sets, (void *)b, (void *)e,
+                (unsigned)mctx->_n_root_sets, (void *)b, (void *)e,
                 tmp ? " (temporary)" : "");
 #endif
-  GC_static_roots[n_root_sets].r_start = (ptr_t)b;
-  GC_static_roots[n_root_sets].r_end = (ptr_t)e;
-  GC_static_roots[n_root_sets].r_tmp = tmp;
+  mctx->_static_roots[mctx->_n_root_sets].r_start = (ptr_t)b;
+  mctx->_static_roots[mctx->_n_root_sets].r_end = (ptr_t)e;
+  mctx->_static_roots[mctx->_n_root_sets].r_tmp = tmp;
 #ifndef ANY_MSWIN
-  GC_static_roots[n_root_sets].r_next = NULL;
-  add_roots_to_index(mctx, GC_static_roots + n_root_sets);
+  mctx->_static_roots[mctx->_n_root_sets].r_next = NULL;
+  add_roots_to_index(mctx, mctx->_static_roots + mctx->_n_root_sets);
 #endif
-  GC_root_size += (word)(e - b);
-  n_root_sets++;
+  mctx->_root_size += (word)(e - b);
+  mctx->_n_root_sets++;
 }
 
 GC_INNER void
 GC_clear_roots_ctx(struct mgc_arena *mctx)
 {
-  if (UNLIKELY(!GC_is_initialized))
+  if (UNLIKELY(!mctx->_is_initialized))
     GC_init_ctx(mctx);
   LOCK();
-  n_root_sets = 0;
-  GC_root_size = 0;
+  mctx->_n_root_sets = 0;
+  mctx->_root_size = 0;
 #ifndef ANY_MSWIN
-  BZERO(GC_root_index, sizeof(GC_root_index));
+  BZERO(mctx->_root_index, sizeof(mctx->_root_index));
 #endif
 #ifdef DEBUG_ADD_DEL_ROOTS
   GC_log_printf("Clear all data root sections\n");
@@ -222,19 +222,19 @@ void
 GC_remove_root_at_pos(struct mgc_arena *mctx, size_t i)
 {
   GC_ASSERT(I_HOLD_LOCK());
-  GC_ASSERT(i < n_root_sets);
+  GC_ASSERT(i < mctx->_n_root_sets);
 #ifdef DEBUG_ADD_DEL_ROOTS
   GC_log_printf("Remove data root section at %u: %p .. %p%s\n", (unsigned)i,
-                (void *)GC_static_roots[i].r_start,
-                (void *)GC_static_roots[i].r_end,
-                GC_static_roots[i].r_tmp ? " (temporary)" : "");
+                (void *)mctx->_static_roots[i].r_start,
+                (void *)mctx->_static_roots[i].r_end,
+                mctx->_static_roots[i].r_tmp ? " (temporary)" : "");
 #endif
-  GC_root_size
-      -= (word)(GC_static_roots[i].r_end - GC_static_roots[i].r_start);
-  GC_static_roots[i].r_start = GC_static_roots[n_root_sets - 1].r_start;
-  GC_static_roots[i].r_end = GC_static_roots[n_root_sets - 1].r_end;
-  GC_static_roots[i].r_tmp = GC_static_roots[n_root_sets - 1].r_tmp;
-  n_root_sets--;
+  mctx->_root_size
+      -= (word)(mctx->_static_roots[i].r_end - mctx->_static_roots[i].r_start);
+  mctx->_static_roots[i].r_start = mctx->_static_roots[mctx->_n_root_sets - 1].r_start;
+  mctx->_static_roots[i].r_end = mctx->_static_roots[mctx->_n_root_sets - 1].r_end;
+  mctx->_static_roots[i].r_tmp = mctx->_static_roots[mctx->_n_root_sets - 1].r_tmp;
+  mctx->_n_root_sets--;
 }
 
 #ifndef ANY_MSWIN
@@ -243,9 +243,9 @@ GC_rebuild_root_index(struct mgc_arena *mctx)
 {
   size_t i;
 
-  BZERO(GC_root_index, sizeof(GC_root_index));
-  for (i = 0; i < n_root_sets; i++)
-    add_roots_to_index(mctx, GC_static_roots + i);
+  BZERO(mctx->_root_index, sizeof(mctx->_root_index));
+  for (i = 0; i < mctx->_n_root_sets; i++)
+    add_roots_to_index(mctx, mctx->_static_roots + i);
 }
 #endif /* !ANY_MSWIN */
 
@@ -255,19 +255,19 @@ GC_remove_tmp_roots(struct mgc_arena *mctx)
 {
   size_t i;
 #  ifndef ANY_MSWIN
-  size_t old_n_roots = n_root_sets;
+  size_t old_n_roots = mctx->_n_root_sets;
 #  endif
 
   GC_ASSERT(I_HOLD_LOCK());
-  for (i = 0; i < n_root_sets;) {
-    if (GC_static_roots[i].r_tmp) {
+  for (i = 0; i < mctx->_n_root_sets;) {
+    if (mctx->_static_roots[i].r_tmp) {
       GC_remove_root_at_pos(mctx, i);
     } else {
       i++;
     }
   }
 #  ifndef ANY_MSWIN
-  if (n_root_sets < old_n_roots)
+  if (mctx->_n_root_sets < old_n_roots)
     GC_rebuild_root_index(mctx);
 #  endif
 }
@@ -293,20 +293,20 @@ GC_remove_roots_inner(struct mgc_arena *mctx, ptr_t b, ptr_t e)
 {
   size_t i;
 #ifndef ANY_MSWIN
-  size_t old_n_roots = n_root_sets;
+  size_t old_n_roots = mctx->_n_root_sets;
 #endif
 
   GC_ASSERT(I_HOLD_LOCK());
-  for (i = 0; i < n_root_sets;) {
-    if (ADDR_GE(GC_static_roots[i].r_start, b)
-        && ADDR_GE(e, GC_static_roots[i].r_end)) {
+  for (i = 0; i < mctx->_n_root_sets;) {
+    if (ADDR_GE(mctx->_static_roots[i].r_start, b)
+        && ADDR_GE(e, mctx->_static_roots[i].r_end)) {
       GC_remove_root_at_pos(mctx, i);
     } else {
       i++;
     }
   }
 #ifndef ANY_MSWIN
-  if (n_root_sets < old_n_roots)
+  if (mctx->_n_root_sets < old_n_roots)
     GC_rebuild_root_index(mctx);
 #endif
 }
@@ -331,9 +331,9 @@ GC_clear_exclusion_table_ctx(struct mgc_arena *mctx)
 {
 #ifdef DEBUG_ADD_DEL_ROOTS
   GC_log_printf("Clear static root exclusions (%u elements)\n",
-                (unsigned)GC_excl_table_entries);
+                (unsigned)mctx->_excl_table_entries);
 #endif
-  GC_excl_table_entries = 0;
+  mctx->_excl_table_entries = 0;
 }
 
 /*
@@ -346,23 +346,23 @@ GC_next_exclusion(struct mgc_arena *mctx, ptr_t start_addr)
   size_t low = 0;
   size_t high;
 
-  if (UNLIKELY(0 == GC_excl_table_entries))
+  if (UNLIKELY(0 == mctx->_excl_table_entries))
     return NULL;
-  high = GC_excl_table_entries - 1;
+  high = mctx->_excl_table_entries - 1;
   while (high > low) {
     size_t mid = (low + high) >> 1;
 
     /* `low` <= `mid` < `high`. */
-    if (ADDR_GE(start_addr, GC_excl_table[mid].e_end)) {
+    if (ADDR_GE(start_addr, mctx->_excl_table[mid].e_end)) {
       low = mid + 1;
     } else {
       high = mid;
     }
   }
-  if (ADDR_GE(start_addr, GC_excl_table[low].e_end))
+  if (ADDR_GE(start_addr, mctx->_excl_table[low].e_end))
     return NULL;
 
-  return GC_excl_table + low;
+  return mctx->_excl_table + low;
 }
 
 GC_INNER void
@@ -392,24 +392,24 @@ GC_exclude_static_roots_inner(struct mgc_arena *mctx, ptr_t start, ptr_t finish)
     }
   }
 
-  next_index = GC_excl_table_entries;
+  next_index = mctx->_excl_table_entries;
   if (next_index >= MAX_EXCLUSIONS)
     ABORT("Too many exclusions");
   if (next != NULL) {
     size_t i;
 
-    next_index = (size_t)(next - GC_excl_table);
-    for (i = GC_excl_table_entries; i > next_index; --i) {
-      GC_excl_table[i] = GC_excl_table[i - 1];
+    next_index = (size_t)(next - mctx->_excl_table);
+    for (i = mctx->_excl_table_entries; i > next_index; --i) {
+      mctx->_excl_table[i] = mctx->_excl_table[i - 1];
     }
   }
 #ifdef DEBUG_ADD_DEL_ROOTS
   GC_log_printf("Adding static root exclusion at %u: %p .. %p\n",
                 (unsigned)next_index, (void *)start, (void *)finish);
 #endif
-  GC_excl_table[next_index].e_start = start;
-  GC_excl_table[next_index].e_end = finish;
-  ++GC_excl_table_entries;
+  mctx->_excl_table[next_index].e_start = start;
+  mctx->_excl_table[next_index].e_end = finish;
+  ++mctx->_excl_table_entries;
 }
 
 GC_INNER void
@@ -480,7 +480,7 @@ GC_push_all_stack_partially_eager(struct mgc_arena *mctx, ptr_t bottom, ptr_t to
 #    if (!defined(NEED_FIXUP_POINTER) || defined(DYNAMIC_POINTER_MASK)) && !defined(NO_ALL_INTERIOR_POINTERS)
   if (GC_all_interior_pointers
 #      ifdef DYNAMIC_POINTER_MASK
-      && GC_pointer_mask == GC_WORD_MAX && 0 == GC_pointer_shift
+      && mctx->_pointer_mask == GC_WORD_MAX && 0 == mctx->_pointer_shift
 #      endif
   ) {
     /*
@@ -562,7 +562,7 @@ GC_push_current_stack(struct mgc_arena *mctx, ptr_t cold_gc_frame,
   UNUSED_ARG(context);
   GC_ASSERT(I_HOLD_LOCK());
   GC_push_all_stack_part_eager_sections(mctx, GC_approx_sp(mctx), GC_stackbottom,
-                                        cold_gc_frame, GC_traced_stack_sect);
+                                        cold_gc_frame, mctx->_traced_stack_sect);
 }
 
 struct custom_push_data {
@@ -631,10 +631,10 @@ GC_cond_register_dynamic_libraries(struct mgc_arena *mctx)
   GC_ASSERT(I_HOLD_LOCK());
 #if defined(DYNAMIC_LOADING) && !defined(MSWIN_XBOX1) || defined(ANY_MSWIN)
   GC_remove_tmp_roots(mctx);
-  if (!GC_no_dls)
+  if (!mctx->no_dls)
     GC_register_dynamic_libraries(mctx);
 #else
-  GC_no_dls = TRUE;
+  mctx->no_dls = TRUE;
 #endif
 }
 
@@ -647,7 +647,7 @@ GC_push_roots(struct mgc_arena *mctx, GC_bool all, ptr_t cold_gc_frame)
   GC_ASSERT(I_HOLD_LOCK());
 
   /* The initialization is needed for `GC_push_all_stacks`. */
-  GC_ASSERT(GC_is_initialized);
+  GC_ASSERT(mctx->_is_initialized);
 
   /*
    * Next push static data.  This must happen early on, since it is not
@@ -662,9 +662,9 @@ GC_push_roots(struct mgc_arena *mctx, GC_bool all, ptr_t cold_gc_frame)
 #endif
 
   /* Mark everything in static data areas. */
-  for (i = 0; i < n_root_sets; i++) {
-    GC_push_conditional_with_exclusions(mctx, GC_static_roots[i].r_start,
-                                        GC_static_roots[i].r_end, all);
+  for (i = 0; i < mctx->_n_root_sets; i++) {
+    GC_push_conditional_with_exclusions(mctx, mctx->_static_roots[i].r_start,
+                                        mctx->_static_roots[i].r_end, all);
   }
 
   /*
@@ -673,8 +673,8 @@ GC_push_roots(struct mgc_arena *mctx, GC_bool all, ptr_t cold_gc_frame)
    * if we are not marking from static data.  It also saves us the trouble
    * of scanning them, and possibly that of marking the free lists.
    */
-  for (kind = 0; kind < GC_n_kinds; kind++) {
-    const void *base = GC_base_ctx(mctx, GC_obj_kinds[kind].ok_freelist);
+  for (kind = 0; kind < mctx->n_kinds; kind++) {
+    const void *base = GC_base_ctx(mctx, mctx->obj_kinds[kind].ok_freelist);
 
     if (base != NULL) {
       GC_set_mark_bit_ctx(mctx, base);

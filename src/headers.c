@@ -100,16 +100,16 @@ GC_header_cache_miss(struct mgc_arena *mctx, ptr_t p, hdr_cache_entry *hce)
 GC_INNER ptr_t
 GC_scratch_alloc(struct mgc_arena *mctx, size_t bytes)
 {
-  ptr_t result = GC_scratch_free_ptr;
+  ptr_t result = mctx->_scratch_free_ptr;
   size_t bytes_to_get;
 
   GC_ASSERT(I_HOLD_LOCK());
   bytes = ROUNDUP_GRANULE_SIZE(bytes);
   for (;;) {
-    GC_ASSERT(GC_scratch_end_addr >= ADDR(result));
-    if (bytes <= GC_scratch_end_addr - ADDR(result)) {
+    GC_ASSERT(mctx->_scratch_end_addr >= ADDR(result));
+    if (bytes <= mctx->_scratch_end_addr - ADDR(result)) {
       /* Unallocated space of scratch buffer has enough size. */
-      GC_scratch_free_ptr = result + bytes;
+      mctx->_scratch_free_ptr = result + bytes;
       return result;
     }
 
@@ -124,7 +124,7 @@ GC_scratch_alloc(struct mgc_arena *mctx, size_t bytes)
          * Update end point of last obtained area (needed only by
          * `GC_register_dynamic_libraries` for some targets).
          */
-        GC_scratch_last_end_addr = ADDR(result) + bytes;
+        mctx->_scratch_last_end_addr = ADDR(result) + bytes;
 #endif
       }
       return result;
@@ -142,7 +142,7 @@ GC_scratch_alloc(struct mgc_arena *mctx, size_t bytes)
       result = GC_os_get_mem(mctx, bytes_to_get);
       if (result != NULL) {
 #ifdef USE_SCRATCH_LAST_END_PTR
-        GC_scratch_last_end_addr = ADDR(result) + bytes;
+        mctx->_scratch_last_end_addr = ADDR(result) + bytes;
 #endif
       }
       return result;
@@ -150,10 +150,10 @@ GC_scratch_alloc(struct mgc_arena *mctx, size_t bytes)
 
     /* TODO: Some amount of unallocated space may remain unused forever. */
     /* Update scratch area pointers and retry. */
-    GC_scratch_free_ptr = result;
-    GC_scratch_end_addr = ADDR(GC_scratch_free_ptr) + bytes_to_get;
+    mctx->_scratch_free_ptr = result;
+    mctx->_scratch_end_addr = ADDR(mctx->_scratch_free_ptr) + bytes_to_get;
 #ifdef USE_SCRATCH_LAST_END_PTR
-    GC_scratch_last_end_addr = GC_scratch_end_addr;
+    mctx->_scratch_last_end_addr = mctx->_scratch_end_addr;
 #endif
   }
 }
@@ -165,11 +165,11 @@ alloc_hdr(struct mgc_arena *mctx)
   hdr *result;
 
   GC_ASSERT(I_HOLD_LOCK());
-  if (NULL == GC_hdr_free_list) {
+  if (NULL == mctx->_hdr_free_list) {
     result = (hdr *)GC_scratch_alloc(mctx, sizeof(hdr));
   } else {
-    result = GC_hdr_free_list;
-    GC_hdr_free_list = (hdr *)result->hb_next;
+    result = mctx->_hdr_free_list;
+    mctx->_hdr_free_list = (hdr *)result->hb_next;
   }
   return result;
 }
@@ -177,8 +177,8 @@ alloc_hdr(struct mgc_arena *mctx)
 GC_INLINE void
 free_hdr(struct mgc_arena *mctx, hdr *hhdr)
 {
-  hhdr->hb_next = (struct hblk *)GC_hdr_free_list;
-  GC_hdr_free_list = hhdr;
+  hhdr->hb_next = (struct hblk *)mctx->_hdr_free_list;
+  mctx->_hdr_free_list = hhdr;
 }
 
 #ifdef COUNT_HDR_CACHE_HITS
@@ -193,15 +193,15 @@ GC_init_headers(struct mgc_arena *mctx)
   unsigned i;
 
   GC_ASSERT(I_HOLD_LOCK());
-  GC_ASSERT(NULL == GC_all_nils);
-  GC_all_nils = (bottom_index *)GC_scratch_alloc(mctx, sizeof(bottom_index));
-  if (GC_all_nils == NULL) {
+  GC_ASSERT(NULL == mctx->_all_nils);
+  mctx->_all_nils = (bottom_index *)GC_scratch_alloc(mctx, sizeof(bottom_index));
+  if (mctx->_all_nils == NULL) {
     GC_err_printf("Insufficient memory for GC_all_nils\n");
     EXIT();
   }
-  BZERO(GC_all_nils, sizeof(bottom_index));
+  BZERO(mctx->_all_nils, sizeof(bottom_index));
   for (i = 0; i < TOP_SZ; i++) {
-    GC_top_index[i] = GC_all_nils;
+    mctx->_top_index[i] = mctx->_all_nils;
   }
 }
 
@@ -222,13 +222,13 @@ get_index(struct mgc_arena *mctx, word addr)
   GC_ASSERT(I_HOLD_LOCK());
 #ifdef HASH_TL
   i = TL_HASH(hi);
-  pi = GC_top_index[i];
-  for (p = pi; p != GC_all_nils; p = p->hash_link) {
+  pi = mctx->_top_index[i];
+  for (p = pi; p != mctx->_all_nils; p = p->hash_link) {
     if (p->key == hi)
       return TRUE;
   }
 #else
-  if (GC_top_index[hi] != GC_all_nils)
+  if (mctx->_top_index[hi] != mctx->_all_nils)
     return TRUE;
   i = hi;
 #endif
@@ -242,7 +242,7 @@ get_index(struct mgc_arena *mctx, word addr)
 #endif
 
   /* Add it to the list of bottom indices. */
-  prev = &GC_all_bottom_indices; /*< pointer to `p` */
+  prev = &mctx->_all_bottom_indices; /*< pointer to `p` */
 
   pi = NULL; /*< `bottom_index` preceding `p` */
   while ((p = *prev) != NULL && p->key < hi) {
@@ -251,14 +251,14 @@ get_index(struct mgc_arena *mctx, word addr)
   }
   r->desc_link = pi;
   if (NULL == p) {
-    GC_all_bottom_indices_end = r;
+    mctx->_all_bottom_indices_end = r;
   } else {
     p->desc_link = r;
   }
   r->asc_link = p;
   *prev = r;
 
-  GC_top_index[i] = r;
+  mctx->_top_index[i] = r;
   return TRUE;
 }
 
@@ -276,7 +276,7 @@ GC_install_header(struct mgc_arena *mctx, const struct hblk *h)
     GC_ASSERT(!IS_FORWARDING_ADDR_OR_NIL(result));
     SET_HDR(h, result);
 #ifdef USE_MUNMAP
-    result->hb_last_reclaimed = (unsigned short)GC_gc_no;
+    result->hb_last_reclaimed = (unsigned short)mctx->gc_no;
 #endif
   }
   return result;
@@ -343,7 +343,7 @@ GC_apply_to_all_blocks_ctx(struct mgc_arena *mctx, GC_walk_hblk_fn fn, void *cli
 {
   bottom_index *bi;
 
-  for (bi = GC_all_bottom_indices; bi != NULL; bi = bi->asc_link) {
+  for (bi = mctx->_all_bottom_indices; bi != NULL; bi = bi->asc_link) {
     GC_signed_word j;
 
     for (j = BOTTOM_SZ - 1; j >= 0;) {
@@ -370,10 +370,10 @@ GC_next_block(struct mgc_arena *mctx, const struct hblk *h, GC_bool allow_free)
 
   GC_ASSERT(I_HOLD_READER_LOCK());
   GET_BI(h, bi);
-  if (bi == GC_all_nils) {
+  if (bi == mctx->_all_nils) {
     REGISTER word hi = ADDR(h) >> (LOG_BOTTOM_SZ + LOG_HBLKSIZE);
 
-    bi = GC_all_bottom_indices;
+    bi = mctx->_all_bottom_indices;
     while (bi != NULL && bi->key < hi)
       bi = bi->asc_link;
     j = 0;
@@ -406,10 +406,10 @@ GC_prev_block(struct mgc_arena *mctx, const struct hblk *h)
 
   GC_ASSERT(I_HOLD_READER_LOCK());
   GET_BI(h, bi);
-  if (bi == GC_all_nils) {
+  if (bi == mctx->_all_nils) {
     word hi = ADDR(h) >> (LOG_BOTTOM_SZ + LOG_HBLKSIZE);
 
-    bi = GC_all_bottom_indices_end;
+    bi = mctx->_all_bottom_indices_end;
     while (bi != NULL && bi->key > hi)
       bi = bi->desc_link;
     j = BOTTOM_SZ - 1;

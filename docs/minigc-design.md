@@ -509,6 +509,36 @@ checked).
 - **R2-4 (stale `mgc_arena_destroy` comment)** — fixed; the header now
   documents both destroy policies.
 
+### 8.9a De-macroization (2026-07-19, standalone `mgc` branch)
+
+The state-redirection macro layer was transitional scaffolding for the
+mechanical threading; with everything arena-based it only obscured data
+flow. It is now gone:
+
+- `struct _GC_arrays` was flattened into `struct mgc_arena` (fields keep
+  their historical underscore names, comments intact); the 128
+  interleaved `#define GC_x GC_arrays._x` macros in `gc_priv.h` and all
+  ~35 redirection macros in `gc_arena.h` were deleted, and ~1300 use
+  sites across the tree rewritten to explicit `mctx->field` accesses
+  (comment/string-aware textual expansion of the macro table).
+- `mark.c`'s local-cache `#define`/`#undef` tricks (plausible-heap
+  bounds and mark-stack top/limit in the hot marking loops) were
+  dissolved into direct use of the existing locals; the resulting dead
+  locals were removed compiler-guided. gctest timing is unchanged.
+- Special cases: `beginGC_arrays`/`endGC_arrays` exclusion in `GC_init`
+  became a whole-arena-object exclusion (better: it also covers the
+  movers); `GC_deinit`'s `BZERO(&GC_arrays, ...)` became an
+  `offsetof`-bounded zero of the flattened block; two
+  conditional-fallback macros (`GC_unmapped_bytes`,
+  `GC_num_unmapped_regions`, plus `GC_manual_vdb`) were replaced by
+  unconditional fields since minigc has no VDB/unmap configs;
+  `GC_get_unmapped_bytes` gained the standard `_ctx` + compat split.
+- Remaining `#define`s in `gc_arena.h` are configuration constants
+  (`GC_RATE`, free-list thresholds, `GC_incremental FALSE`), not state.
+
+Verified: full suite + ASan green, `-Wall` clean, gctest timing at
+parity.
+
 ### 8.10 Third-review + first Windows-run resolutions (2026-07-18)
 
 - **R3-1 (root removal broken after interval merging, high)** — fixed by

@@ -203,16 +203,16 @@ GC_get_maps(struct mgc_arena *mctx)
   do {
     int f;
 
-    while (maps_size > GC_maps_buf_sz_m1) {
-      GC_scratch_recycle_no_gww(mctx, GC_maps_buf, GC_maps_buf_sz_m1 + 1);
+    while (maps_size > mctx->_maps_buf_sz_m1) {
+      GC_scratch_recycle_no_gww(mctx, mctx->_maps_buf, mctx->_maps_buf_sz_m1 + 1);
       /* Grow only by powers of 2, since we leak "too small" buffers. */
-      while (maps_size > GC_maps_buf_sz_m1)
-        GC_maps_buf_sz_m1 = (GC_maps_buf_sz_m1 << 1) + 1;
-      GC_maps_buf = GC_scratch_alloc(mctx, GC_maps_buf_sz_m1 + 1);
-      if (NULL == GC_maps_buf)
+      while (maps_size > mctx->_maps_buf_sz_m1)
+        mctx->_maps_buf_sz_m1 = (mctx->_maps_buf_sz_m1 << 1) + 1;
+      mctx->_maps_buf = GC_scratch_alloc(mctx, mctx->_maps_buf_sz_m1 + 1);
+      if (NULL == mctx->_maps_buf)
         ABORT_ARG1("Insufficient space for /proc/self/maps buffer",
                    ", %lu bytes requested",
-                   (unsigned long)GC_maps_buf_sz_m1 + 1);
+                   (unsigned long)mctx->_maps_buf_sz_m1 + 1);
 #  ifndef SINGLE_THREADED_PROCESS
       /*
        * Recompute initial length, since we allocated.
@@ -223,7 +223,7 @@ GC_get_maps(struct mgc_arena *mctx)
         ABORT("Cannot determine length of /proc/self/maps");
 #  endif
     }
-    GC_ASSERT(GC_maps_buf_sz_m1 >= maps_size);
+    GC_ASSERT(mctx->_maps_buf_sz_m1 >= maps_size);
     f = open("/proc/self/maps", O_RDONLY);
     if (-1 == f)
       ABORT_ARG1("Cannot open /proc/self/maps", ": errno= %d", errno);
@@ -232,12 +232,12 @@ GC_get_maps(struct mgc_arena *mctx)
 #  endif
     maps_size = 0;
     do {
-      result = GC_repeat_read(mctx, f, GC_maps_buf, GC_maps_buf_sz_m1);
+      result = GC_repeat_read(mctx, f, mctx->_maps_buf, mctx->_maps_buf_sz_m1);
       if (result < 0) {
         ABORT_ARG1("Failed to read /proc/self/maps", ": errno= %d", errno);
       }
       maps_size += (size_t)result;
-    } while ((size_t)result == GC_maps_buf_sz_m1);
+    } while ((size_t)result == mctx->_maps_buf_sz_m1);
     close(f);
     if (0 == maps_size)
       ABORT("Empty /proc/self/maps");
@@ -249,13 +249,13 @@ GC_get_maps(struct mgc_arena *mctx)
            maps_size);
     }
 #  endif
-  } while (maps_size > GC_maps_buf_sz_m1
+  } while (maps_size > mctx->_maps_buf_sz_m1
 #  ifndef SINGLE_THREADED_PROCESS
            || maps_size < old_maps_size
 #  endif
   );
-  GC_maps_buf[maps_size] = '\0';
-  return GC_maps_buf;
+  mctx->_maps_buf[maps_size] = '\0';
+  return mctx->_maps_buf;
 }
 
 /*
@@ -458,7 +458,7 @@ GC_init_linux_data_start(struct mgc_arena *mctx)
 #    endif
 #  endif /* LINUX */
 
-  if (GC_no_dls) {
+  if (mctx->no_dls) {
     /*
      * Not needed, avoids the `SIGSEGV` caused by `GC_find_limit` which
      * complicates debugging.
@@ -1195,7 +1195,7 @@ GC_is_malloc_heap_base(struct mgc_arena *mctx, const void *p)
 {
   const struct GC_malloc_heap_list *q;
 
-  for (q = GC_malloc_heap_l; q != NULL; q = q->next) {
+  for (q = mctx->_malloc_heap_l; q != NULL; q = q->next) {
     if (q->allocation_base == p)
       return TRUE;
   }
@@ -1257,8 +1257,8 @@ GC_add_current_malloc_heap(struct mgc_arena *mctx)
   GC_COND_LOG_PRINTF("Found new system malloc AllocationBase at %p\n",
                      candidate);
   new_l->allocation_base = candidate;
-  new_l->next = GC_malloc_heap_l;
-  GC_malloc_heap_l = new_l;
+  new_l->next = mctx->_malloc_heap_l;
+  mctx->_malloc_heap_l = new_l;
 }
 
 #    ifndef GC_NO_DEINIT
@@ -1269,9 +1269,9 @@ GC_add_current_malloc_heap(struct mgc_arena *mctx)
 STATIC void
 GC_free_malloc_heap_list(struct mgc_arena *mctx)
 {
-  struct GC_malloc_heap_list *q = GC_malloc_heap_l;
+  struct GC_malloc_heap_list *q = mctx->_malloc_heap_l;
 
-  GC_malloc_heap_l = NULL;
+  mctx->_malloc_heap_l = NULL;
   GC_max_root_size = GC_INITIAL_MAX_ROOT_SIZE;
   while (q != NULL) {
     struct GC_malloc_heap_list *next = q->next;
@@ -1289,13 +1289,13 @@ GC_is_heap_base(struct mgc_arena *mctx, const void *p)
   size_t i;
 
 #  if defined(USE_WINALLOC) && !defined(REDIRECT_MALLOC)
-  if (GC_root_size > GC_max_root_size)
-    GC_max_root_size = GC_root_size;
+  if (mctx->_root_size > GC_max_root_size)
+    GC_max_root_size = mctx->_root_size;
   if (GC_is_malloc_heap_base(mctx, p))
     return TRUE;
 #  endif
-  for (i = 0; i < GC_n_heap_bases; i++) {
-    if (GC_heap_bases[i] == p)
+  for (i = 0; i < mctx->_n_heap_bases; i++) {
+    if (mctx->_heap_bases[i] == p)
       return TRUE;
   }
   return FALSE;
@@ -1699,10 +1699,10 @@ GC_get_mem(struct mgc_arena *mctx, size_t bytes)
 #  endif
   if (HBLKDISPL(result) != 0)
     ABORT("Bad VirtualAlloc result");
-  if (GC_n_heap_bases >= MAX_HEAP_SECTS)
+  if (mctx->_n_heap_bases >= MAX_HEAP_SECTS)
     ABORT("Too many heap sections");
   if (LIKELY(result != NULL))
-    GC_heap_bases[GC_n_heap_bases++] = (ptr_t)result;
+    mctx->_heap_bases[mctx->_n_heap_bases++] = (ptr_t)result;
   return result;
 }
 #endif
@@ -1715,25 +1715,25 @@ GC_win32_free_heap_ctx(struct mgc_arena *mctx)
   GC_free_malloc_heap_list(mctx);
 #  endif
 #  ifdef CYGWIN
-  if (GC_n_heap_bases > 0) {
+  if (mctx->_n_heap_bases > 0) {
     /* FIXME: Is it OK to use non-GC `free()` for elements here? */
-    BZERO(GC_heap_bases, GC_n_heap_bases * sizeof(ptr_t));
-    GC_n_heap_bases = 0;
+    BZERO(mctx->_heap_bases, mctx->_n_heap_bases * sizeof(ptr_t));
+    mctx->_n_heap_bases = 0;
   }
 #  else
 #    if defined(MSWIN32) && !defined(GC_WINNT)
   if (GLOBAL_ALLOC_TEST) {
-    while (GC_n_heap_bases > 0) {
-      GlobalFree(GC_heap_bases[--GC_n_heap_bases]);
-      GC_heap_bases[GC_n_heap_bases] = NULL;
+    while (mctx->_n_heap_bases > 0) {
+      GlobalFree(mctx->_heap_bases[--mctx->_n_heap_bases]);
+      mctx->_heap_bases[mctx->_n_heap_bases] = NULL;
     }
     return;
   }
 #    endif
   /* Avoiding `VirtualAlloc` leak. */
-  while (GC_n_heap_bases > 0) {
-    (void)VirtualFree(GC_heap_bases[--GC_n_heap_bases], 0, MEM_RELEASE);
-    GC_heap_bases[GC_n_heap_bases] = NULL;
+  while (mctx->_n_heap_bases > 0) {
+    (void)VirtualFree(mctx->_heap_bases[--mctx->_n_heap_bases], 0, MEM_RELEASE);
+    mctx->_heap_bases[mctx->_n_heap_bases] = NULL;
   }
 #  endif
 }
@@ -1800,7 +1800,7 @@ block_unmap_inner(struct mgc_arena *mctx, ptr_t start_addr, size_t len)
     free_len = (len < mem_info.RegionSize) ? len : mem_info.RegionSize;
     if (!VirtualFree(start_addr, free_len, MEM_DECOMMIT))
       ABORT("VirtualFree failed");
-    GC_unmapped_bytes += free_len;
+    mctx->_unmapped_bytes += free_len;
     start_addr += free_len;
     len -= free_len;
   }
@@ -1844,7 +1844,7 @@ block_unmap_inner(struct mgc_arena *mctx, ptr_t start_addr, size_t len)
     if (result != start_addr)
       ABORT("unmap: mmap() result differs from start_addr");
 #    endif
-    GC_unmapped_bytes += len;
+    mctx->_unmapped_bytes += len;
   }
 #  endif
 }
@@ -1897,8 +1897,8 @@ GC_remap(struct mgc_arena *mctx, ptr_t start, size_t bytes)
         ABORT("VirtualAlloc remapping failed");
       }
     }
-    GC_ASSERT(GC_unmapped_bytes >= alloc_len);
-    GC_unmapped_bytes -= alloc_len;
+    GC_ASSERT(mctx->_unmapped_bytes >= alloc_len);
+    mctx->_unmapped_bytes -= alloc_len;
     start_addr += alloc_len;
     len -= alloc_len;
   }
@@ -1931,8 +1931,8 @@ GC_remap(struct mgc_arena *mctx, ptr_t start, size_t bytes)
 #      undef IGNORE_PAGES_EXECUTABLE
 #    endif /* !NACL */
   }
-  GC_ASSERT(GC_unmapped_bytes >= len);
-  GC_unmapped_bytes -= len;
+  GC_ASSERT(mctx->_unmapped_bytes >= len);
+  mctx->_unmapped_bytes -= len;
 #  endif
 }
 
@@ -2302,23 +2302,23 @@ uffdwp_register_heap_lazy(struct mgc_arena *mctx)
 {
   size_t i;
 
-  for (i = GC_uffdwp_registered_sects; i < GC_n_heap_sects; i++) {
+  for (i = mctx->_uffdwp_registered_sects; i < mctx->_n_heap_sects; i++) {
     struct uffdio_register mem_reg;
 
 #  ifdef MEMORY_SANITIZER
     BZERO(&mem_reg, sizeof(mem_reg));
 #  endif
-    mem_reg.range.start = ADDR(GC_heap_sects[i].hs_start);
-    mem_reg.range.len = GC_heap_sects[i].hs_bytes;
+    mem_reg.range.start = ADDR(mctx->_heap_sects[i].hs_start);
+    mem_reg.range.len = mctx->_heap_sects[i].hs_bytes;
     mem_reg.mode = UFFDIO_REGISTER_MODE_WP;
     if (ioctl(uffdwp_fd, UFFDIO_REGISTER, &mem_reg) == -1)
       ABORT_ARG2("UFFDIO_REGISTER failed", ": heap section %lu, errno= %d",
                  (unsigned long)i, errno);
   }
-  GC_uffdwp_registered_sects = GC_n_heap_sects;
+  mctx->_uffdwp_registered_sects = mctx->_n_heap_sects;
 }
 
-#    define REGISTER_HEAP_LAZY() (UNLIKELY(GC_uffdwp_registered_sects < GC_n_heap_sects) ? uffdwp_register_heap_lazy(mctx) : (void)0)
+#    define REGISTER_HEAP_LAZY() (UNLIKELY(mctx->_uffdwp_registered_sects < mctx->_n_heap_sects) ? uffdwp_register_heap_lazy(mctx) : (void)0)
 #    define PROTECT(addr, len) uffdwp_write_protect(mctx, addr, (size_t)(len), FALSE)
 #    define UNPROTECT(addr, len) uffdwp_write_protect(mctx, addr, (size_t)(len), TRUE)
 
@@ -2331,9 +2331,9 @@ GC_protect_heap(struct mgc_arena *mctx)
   size_t i;
 
   GC_ASSERT(GC_page_size != 0);
-  for (i = 0; i < GC_n_heap_sects; i++) {
-    ptr_t start = GC_heap_sects[i].hs_start;
-    size_t len = GC_heap_sects[i].hs_bytes;
+  for (i = 0; i < mctx->_n_heap_sects; i++) {
+    ptr_t start = mctx->_heap_sects[i].hs_start;
+    size_t len = mctx->_heap_sects[i].hs_bytes;
     struct hblk *current;
     struct hblk *current_start; /*< start of block to be protected */
     ptr_t limit;
@@ -2417,7 +2417,7 @@ GC_dirty_inner(struct mgc_arena *mctx, const void *p)
    * Do not update `GC_dirty_pages` if it should be followed by the
    * page unprotection.
    */
-  GC_ASSERT(GC_manual_vdb);
+  GC_ASSERT(mctx->_manual_vdb);
 #  endif
   async_set_pht_entry_from_index(GC_dirty_pages, index);
 }
@@ -2428,7 +2428,7 @@ GC_dirty_inner(struct mgc_arena *mctx, const void *p)
 GC_API int GC_CALL
 GC_incremental_protection_needs(void)
 {
-  GC_ASSERT(GC_is_initialized);
+  GC_ASSERT(mctx->_is_initialized);
   return GC_PROTECTS_NONE;
 }
 
@@ -2442,7 +2442,7 @@ GC_get_actual_vdb(void)
 GC_API void GC_CALL
 GC_set_pages_executable(int value)
 {
-  GC_ASSERT(!GC_is_initialized);
+  GC_ASSERT(!mctx->_is_initialized);
   /*
    * Even if `IGNORE_PAGES_EXECUTABLE` macro is defined,
    * `GC_pages_executable` is touched here to prevent a compiler warning.

@@ -139,7 +139,7 @@ typedef struct bi {
 
 #define HDR_FROM_BI(bi, p) (bi)->index[(ADDR(p) >> LOG_HBLKSIZE) & (BOTTOM_SZ - 1)]
 #ifndef HASH_TL
-#  define BI(p) GC_top_index[ADDR(p) >> (LOG_BOTTOM_SZ + LOG_HBLKSIZE)]
+#  define BI(p) mctx->_top_index[ADDR(p) >> (LOG_BOTTOM_SZ + LOG_HBLKSIZE)]
 #  define HDR_INNER(p) HDR_FROM_BI(BI(p), p)
 #    define HDR(p) HDR_INNER(p)
 #  define GET_BI(p, bottom_indx) (void)((bottom_indx) = BI(p))
@@ -150,10 +150,10 @@ typedef struct bi {
 /* A hash function for the tree top level. */
 #  define TL_HASH(hi) ((hi) & (TOP_SZ - 1))
 /* Set `bottom_indx` to point to the bottom index for address `p`. */
-#  define GET_BI(p, bottom_indx) do { REGISTER word hi = ADDR(p) >> (LOG_BOTTOM_SZ + LOG_HBLKSIZE); REGISTER bottom_index *_bi = GC_top_index[TL_HASH(hi)]; while (_bi->key != hi && _bi != GC_all_nils) _bi = _bi->hash_link; (bottom_indx) = _bi; } while (0)
+#  define GET_BI(p, bottom_indx) do { REGISTER word hi = ADDR(p) >> (LOG_BOTTOM_SZ + LOG_HBLKSIZE); REGISTER bottom_index *_bi = mctx->_top_index[TL_HASH(hi)]; while (_bi->key != hi && _bi != mctx->_all_nils) _bi = _bi->hash_link; (bottom_indx) = _bi; } while (0)
 #  define GET_HDR_ADDR(p, ha) do { REGISTER bottom_index *bi; GET_BI(p, bi); (ha) = &HDR_FROM_BI(bi, p); } while (0)
 #  define GET_HDR(p, hhdr) do { REGISTER hdr **_ha; GET_HDR_ADDR(p, _ha); (hhdr) = *_ha; } while (0)
-#  define SET_HDR(p, hhdr) do { REGISTER bottom_index *bi; GET_BI(p, bi); GC_ASSERT(bi != GC_all_nils); HDR_FROM_BI(bi, p) = (hhdr); } while (0)
+#  define SET_HDR(p, hhdr) do { REGISTER bottom_index *bi; GET_BI(p, bi); GC_ASSERT(bi != mctx->_all_nils); HDR_FROM_BI(bi, p) = (hhdr); } while (0)
 #  define HDR(p) GC_find_header(mctx, p)
 #endif
 

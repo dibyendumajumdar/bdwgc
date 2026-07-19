@@ -60,7 +60,7 @@ GC_iterate_free_hblks_ctx(struct mgc_arena *mctx, GC_walk_free_blk_fn fn, void *
   for (i = 0; i <= N_HBLK_FLS; ++i) {
     struct hblk *h;
 
-    for (h = GC_hblkfreelist[i]; h != NULL; h = HDR(h)->hb_next) {
+    for (h = mctx->hblkfreelist[i]; h != NULL; h = HDR(h)->hb_next) {
       fn(mctx, h, i, client_data);
     }
   }
@@ -73,8 +73,8 @@ GC_iterate_free_hblks_ctx(struct mgc_arena *mctx, GC_walk_free_blk_fn fn, void *
 GC_INNER void
 GC_reset_freelist(struct mgc_arena *mctx)
 {
-  BZERO(GC_hblkfreelist, sizeof(GC_hblkfreelist));
-  BZERO(GC_free_bytes, sizeof(GC_free_bytes));
+  BZERO(mctx->hblkfreelist, sizeof(mctx->hblkfreelist));
+  BZERO(mctx->free_bytes, sizeof(mctx->free_bytes));
 }
 #endif
 
@@ -87,12 +87,12 @@ GC_INLINE size_t
 GC_enough_large_bytes_left(struct mgc_arena *mctx)
 {
   size_t n;
-  word bytes = GC_large_allocd_bytes;
+  word bytes = mctx->_large_allocd_bytes;
 
-  GC_ASSERT(GC_max_large_allocd_bytes <= GC_heapsize);
+  GC_ASSERT(mctx->_max_large_allocd_bytes <= mctx->_heapsize);
   for (n = N_HBLK_FLS; n > 0; n--) {
-    bytes += GC_free_bytes[n];
-    if (bytes >= GC_max_large_allocd_bytes)
+    bytes += mctx->free_bytes[n];
+    if (bytes >= mctx->_max_large_allocd_bytes)
       break;
   }
   return n;
@@ -156,7 +156,7 @@ setup_header(struct mgc_arena *mctx, hdr *hhdr, struct hblk *block, size_t lb_ad
   if (lb_adjusted > MAXOBJBYTES)
     flags |= LARGE_BLOCK;
 #endif
-  ok = &GC_obj_kinds[kind];
+  ok = &mctx->obj_kinds[kind];
 
   /* Set size, kind and mark procedure fields. */
   hhdr->hb_sz = lb_adjusted;
@@ -215,14 +215,14 @@ setup_header(struct mgc_arena *mctx, hdr *hhdr, struct hblk *block, size_t lb_ad
       hhdr->hb_map = NULL;
       return FALSE;
     }
-    hhdr->hb_map = GC_obj_map[(hhdr->hb_flags & LARGE_BLOCK) != 0 ? 0 : lg];
+    hhdr->hb_map = mctx->_obj_map[(hhdr->hb_flags & LARGE_BLOCK) != 0 ? 0 : lg];
   }
 #endif
 
   /* Clear mark bits. */
   GC_clear_hdr_marks(mctx, hhdr);
 
-  hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
+  hhdr->hb_last_reclaimed = (unsigned short)mctx->gc_no;
   return TRUE;
 }
 
@@ -235,16 +235,16 @@ GC_remove_from_fl_at(struct mgc_arena *mctx, hdr *hhdr, size_t index)
 {
   GC_ASSERT(modHBLKSZ(hhdr->hb_sz) == 0);
   if (NULL == hhdr->hb_prev) {
-    GC_ASSERT(HDR(GC_hblkfreelist[index]) == hhdr);
-    GC_hblkfreelist[index] = hhdr->hb_next;
+    GC_ASSERT(HDR(mctx->hblkfreelist[index]) == hhdr);
+    mctx->hblkfreelist[index] = hhdr->hb_next;
   } else {
     hdr *phdr;
     GET_HDR(hhdr->hb_prev, phdr);
     phdr->hb_next = hhdr->hb_next;
   }
   /* We always need index to maintain free counts. */
-  GC_ASSERT(GC_free_bytes[index] >= hhdr->hb_sz);
-  GC_free_bytes[index] -= hhdr->hb_sz;
+  GC_ASSERT(mctx->free_bytes[index] >= hhdr->hb_sz);
+  mctx->free_bytes[index] -= hhdr->hb_sz;
   if (hhdr->hb_next != NULL) {
     hdr *nhdr;
 
@@ -309,7 +309,7 @@ STATIC void
 GC_add_to_fl(struct mgc_arena *mctx, struct hblk *h, hdr *hhdr)
 {
   size_t index = GC_hblk_fl_from_blocks(mctx, divHBLKSZ(hhdr->hb_sz));
-  struct hblk *second = GC_hblkfreelist[index];
+  struct hblk *second = mctx->hblkfreelist[index];
 
 #if defined(GC_ASSERTIONS) && !defined(USE_MUNMAP) && !defined(CHERI_PURECAP)
   {
@@ -319,16 +319,16 @@ GC_add_to_fl(struct mgc_arena *mctx, struct hblk *h, hdr *hhdr)
     const hdr *prevhdr = HDR(prev);
 
     GC_ASSERT(NULL == nexthdr || !HBLK_IS_FREE(nexthdr)
-              || (GC_heapsize & SIGNB) != 0);
+              || (mctx->_heapsize & SIGNB) != 0);
     /* In the last case, blocks may be too large to be merged. */
     GC_ASSERT(NULL == prev || !HBLK_IS_FREE(prevhdr)
-              || (GC_heapsize & SIGNB) != 0);
+              || (mctx->_heapsize & SIGNB) != 0);
   }
 #endif
   GC_ASSERT(modHBLKSZ(hhdr->hb_sz) == 0);
-  GC_hblkfreelist[index] = h;
-  GC_free_bytes[index] += hhdr->hb_sz;
-  GC_ASSERT(GC_free_bytes[index] <= GC_large_free_bytes);
+  mctx->hblkfreelist[index] = h;
+  mctx->free_bytes[index] += hhdr->hb_sz;
+  GC_ASSERT(mctx->free_bytes[index] <= mctx->_large_free_bytes);
   hhdr->hb_next = second;
   hhdr->hb_prev = NULL;
   if (second != NULL) {
@@ -407,7 +407,7 @@ GC_INLINE void
 GC_adjust_num_unmapped(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
 {
 #  ifdef COUNT_UNMAPPED_REGIONS
-  GC_num_unmapped_regions += calc_num_unmapped_regions_delta(mctx, h, hhdr);
+  mctx->_num_unmapped_regions += calc_num_unmapped_regions_delta(mctx, h, hhdr);
 #  else
   UNUSED_ARG(h);
   UNUSED_ARG(hhdr);
@@ -424,7 +424,7 @@ GC_unmap_old(struct mgc_arena *mctx, unsigned threshold)
    * Skip unmapping if we have already exceeded the soft limit.
    * This forgoes any opportunities to merge unmapped regions though.
    */
-  if (GC_num_unmapped_regions >= GC_UNMAPPED_REGIONS_SOFT_LIMIT)
+  if (mctx->_num_unmapped_regions >= GC_UNMAPPED_REGIONS_SOFT_LIMIT)
     return;
 #  endif
 
@@ -432,7 +432,7 @@ GC_unmap_old(struct mgc_arena *mctx, unsigned threshold)
     struct hblk *h;
     hdr *hhdr;
 
-    for (h = GC_hblkfreelist[i]; h != NULL; h = hhdr->hb_next) {
+    for (h = mctx->hblkfreelist[i]; h != NULL; h = hhdr->hb_next) {
       hhdr = HDR(h);
       if (!IS_MAPPED(hhdr))
         continue;
@@ -441,7 +441,7 @@ GC_unmap_old(struct mgc_arena *mctx, unsigned threshold)
        * Check that the interval is not smaller than the `threshold`.
        * The truncated counter value wrapping is handled correctly.
        */
-      if ((unsigned short)(GC_gc_no - hhdr->hb_last_reclaimed)
+      if ((unsigned short)(mctx->gc_no - hhdr->hb_last_reclaimed)
           >= (unsigned short)threshold) {
 #  ifdef COUNT_UNMAPPED_REGIONS
         /*
@@ -450,13 +450,13 @@ GC_unmap_old(struct mgc_arena *mctx, unsigned threshold)
          * of regions.
          */
         int delta = calc_num_unmapped_regions_delta(mctx, h, hhdr);
-        GC_signed_word regions = GC_num_unmapped_regions + delta;
+        GC_signed_word regions = mctx->_num_unmapped_regions + delta;
 
         if (delta >= 0 && regions >= GC_UNMAPPED_REGIONS_SOFT_LIMIT) {
           GC_COND_LOG_PRINTF("Unmapped regions limit reached!\n");
           return;
         }
-        GC_num_unmapped_regions = regions;
+        mctx->_num_unmapped_regions = regions;
 #  endif
         GC_unmap(mctx, (ptr_t)h, hhdr->hb_sz);
         hhdr->hb_flags |= WAS_UNMAPPED;
@@ -472,7 +472,7 @@ GC_merge_unmapped(struct mgc_arena *mctx)
   GC_bool merged = FALSE;
 
   for (i = 0; i <= N_HBLK_FLS; ++i) {
-    struct hblk *h = GC_hblkfreelist[i];
+    struct hblk *h = mctx->hblkfreelist[i];
 
     while (h != NULL) {
       struct hblk *next;
@@ -543,7 +543,7 @@ GC_merge_unmapped(struct mgc_arena *mctx)
       GC_add_to_fl(mctx, h, hhdr);
       merged = TRUE;
       /* Start over at the beginning of list. */
-      h = GC_hblkfreelist[i];
+      h = mctx->hblkfreelist[i];
     }
   }
   return merged;
@@ -621,15 +621,15 @@ GC_split_block(struct mgc_arena *mctx, struct hblk *hbp, hdr *hhdr, struct hblk 
   if (prev != NULL) {
     HDR(prev)->hb_next = last_hbp;
   } else {
-    GC_hblkfreelist[index] = last_hbp;
+    mctx->hblkfreelist[index] = last_hbp;
   }
   if (next /* `!= NULL` */) {
     HDR(next)->hb_prev = last_hbp;
   }
-  GC_ASSERT(GC_free_bytes[index] > h_size);
-  GC_free_bytes[index] -= h_size;
+  GC_ASSERT(mctx->free_bytes[index] > h_size);
+  mctx->free_bytes[index] -= h_size;
 #ifdef USE_MUNMAP
-  hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
+  hhdr->hb_last_reclaimed = (unsigned short)mctx->gc_no;
 #endif
   hhdr->hb_sz = h_size;
   GC_add_to_fl(mctx, hbp, hhdr);
@@ -668,12 +668,12 @@ GC_allochblk(struct mgc_arena *mctx, size_t lb_adjusted, int kind,
     return result;
 
   may_split = TRUE;
-  if (GC_use_entire_heap || GC_dont_gc
-      || GC_heapsize - GC_large_free_bytes < GC_requested_heapsize
+  if (mctx->use_entire_heap || mctx->dont_gc
+      || mctx->_heapsize - mctx->_large_free_bytes < mctx->_requested_heapsize
       || GC_incremental || !GC_should_collect(mctx)) {
     /* Should use more of the heap, even if it requires splitting. */
     split_limit = N_HBLK_FLS;
-  } else if (GC_finalizer_bytes_freed > (GC_heapsize >> 4)) {
+  } else if (mctx->_finalizer_bytes_freed > (mctx->_heapsize >> 4)) {
     /*
      * If we are deallocating lots of memory from finalizers, then fail
      * and collect sooner rather than later.
@@ -776,12 +776,12 @@ drop_hblk_in_chunks(struct mgc_arena *mctx, size_t n, struct hblk *hbp, hdr *hhd
 
   GC_ASSERT(HDR(hbp) == hhdr);
   GC_ASSERT(modHBLKSZ(total_size) == 0 && total_size > 0);
-  GC_large_free_bytes -= total_size;
-  GC_bytes_dropped += total_size;
+  mctx->_large_free_bytes -= total_size;
+  mctx->_bytes_dropped += total_size;
   GC_remove_from_fl_at(mctx, hhdr, n);
   do {
     (void)setup_header(mctx, hhdr, hbp, HBLKSIZE, PTRFREE, 0); /*< cannot fail */
-    if (GC_debugging_started)
+    if (mctx->_debugging_started)
       BZERO(hbp, HBLKSIZE);
     hbp++;
     if (ADDR_GE(hbp, limit))
@@ -847,7 +847,7 @@ GC_allochblk_nth(struct mgc_arena *mctx, size_t lb_adjusted, int kind, unsigned 
 retry:
 #endif
   /* Search for a big enough block in free list. */
-  for (hbp = GC_hblkfreelist[index];; hbp = hhdr->hb_next) {
+  for (hbp = mctx->hblkfreelist[index];; hbp = hhdr->hb_next) {
     size_t size_avail; /*< bytes available in this block */
     size_t align_ofs;
 
@@ -885,7 +885,7 @@ retry:
          * Either the incremental mode is not enabled yet, or it is based
          * on `mprotect` or `userfaultfd`.
          */
-        && !GC_manual_vdb
+        && !mctx->_manual_vdb
 #  else
         && (!GC_incremental /*< not enabled yet */
             || GC_is_mprotect_vdb())
@@ -922,7 +922,7 @@ retry:
      * A dropped block will be reconsidered at next collection.
      */
     if (size_needed == HBLKSIZE && 0 == align_m1 && !GC_find_leak_inner
-        && IS_MAPPED(hhdr) && (++GC_drop_blacklisted_count & 3) == 0) {
+        && IS_MAPPED(hhdr) && (++mctx->_drop_blacklisted_count & 3) == 0) {
       const struct hblk *prev = hhdr->hb_prev;
 
       drop_hblk_in_chunks(mctx, index, hbp, hhdr);
@@ -935,12 +935,12 @@ retry:
 
     if (size_needed > BL_LIMIT && size_avail - size_needed > BL_LIMIT) {
       /* Punt, since anything else risks unreasonable heap growth. */
-      if (++GC_large_alloc_warn_suppressed >= GC_large_alloc_warn_interval) {
+      if (++mctx->_large_alloc_warn_suppressed >= GC_large_alloc_warn_interval) {
         WARN("Repeated allocation of very large block"
              " (appr. size %" WARN_PRIuPTR " KiB):\n"
              "\tMay lead to memory leak and poor performance\n",
              size_needed >> 10);
-        GC_large_alloc_warn_suppressed = 0;
+        mctx->_large_alloc_warn_suppressed = 0;
       }
       last_hbp = hbp + divHBLKSZ(align_ofs);
       break;
@@ -1009,9 +1009,9 @@ retry:
    * We just successfully allocated a block.  Restart count of consecutive
    * failures.
    */
-  GC_alloc_fail_count = 0;
+  mctx->_alloc_fail_count = 0;
 
-  GC_large_free_bytes -= size_needed;
+  mctx->_large_free_bytes -= size_needed;
   GC_ASSERT(IS_MAPPED(hhdr));
   return hbp;
 }
@@ -1052,7 +1052,7 @@ GC_freehblk(struct mgc_arena *mctx, struct hblk *hbp)
   GC_remove_counts(mctx, hbp, size);
   hhdr->hb_sz = size;
 #ifdef USE_MUNMAP
-  hhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
+  hhdr->hb_last_reclaimed = (unsigned short)mctx->gc_no;
 #endif
 
   /* Check for duplicate deallocation in the easy case. */
@@ -1095,7 +1095,7 @@ GC_freehblk(struct mgc_arena *mctx, struct hblk *hbp)
       GC_remove_from_fl(mctx, prevhdr);
       prevhdr->hb_sz += hhdr->hb_sz;
 #ifdef USE_MUNMAP
-      prevhdr->hb_last_reclaimed = (unsigned short)GC_gc_no;
+      prevhdr->hb_last_reclaimed = (unsigned short)mctx->gc_no;
 #endif
       GC_remove_header(mctx, hbp);
       hbp = prev;
@@ -1107,6 +1107,6 @@ GC_freehblk(struct mgc_arena *mctx, struct hblk *hbp)
    * with `USE_MUNMAP`, since it updates ages and hence prevents unmapping.
    */
 
-  GC_large_free_bytes += size;
+  mctx->_large_free_bytes += size;
   GC_add_to_fl(mctx, hbp, hhdr);
 }

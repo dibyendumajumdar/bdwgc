@@ -76,15 +76,15 @@ GC_reset_obj_kinds(struct mgc_arena *mctx)
   unsigned i;
 
   for (i = 0; i < GC_N_KINDS_INITIAL_VALUE; i++)
-    GC_obj_kinds[i].ok_reclaim_list = NULL;
-  GC_obj_kinds[PTRFREE].ok_freelist = &GC_aobjfreelist[0];
-  GC_obj_kinds[NORMAL].ok_freelist = &GC_objfreelist[0];
-  GC_obj_kinds[UNCOLLECTABLE].ok_freelist = &GC_uobjfreelist[0];
+    mctx->obj_kinds[i].ok_reclaim_list = NULL;
+  mctx->obj_kinds[PTRFREE].ok_freelist = &mctx->_aobjfreelist[0];
+  mctx->obj_kinds[NORMAL].ok_freelist = &mctx->_objfreelist[0];
+  mctx->obj_kinds[UNCOLLECTABLE].ok_freelist = &mctx->_uobjfreelist[0];
 #  ifdef GC_ATOMIC_UNCOLLECTABLE
-  GC_obj_kinds[AUNCOLLECTABLE].ok_freelist = &GC_auobjfreelist[0];
+  mctx->obj_kinds[AUNCOLLECTABLE].ok_freelist = &mctx->_auobjfreelist[0];
 #  endif
-  GC_obj_kinds[NORMAL].ok_descriptor = GC_DS_LENGTH;
-  GC_n_kinds = GC_N_KINDS_INITIAL_VALUE;
+  mctx->obj_kinds[NORMAL].ok_descriptor = GC_DS_LENGTH;
+  mctx->n_kinds = GC_N_KINDS_INITIAL_VALUE;
 }
 #endif
 
@@ -104,7 +104,7 @@ GC_set_pointer_mask(GC_word value)
 {
 #ifdef DYNAMIC_POINTER_MASK
   GC_ASSERT(value >= 0xff); /*< a simple sanity check */
-  GC_pointer_mask = value;
+  mctx->_pointer_mask = value;
 #else
   if (value
 #  ifdef POINTER_MASK
@@ -122,10 +122,10 @@ GC_API GC_word GC_CALL
 GC_get_pointer_mask(void)
 {
 #ifdef DYNAMIC_POINTER_MASK
-  GC_word value = GC_pointer_mask;
+  GC_word value = mctx->_pointer_mask;
 
   if (0 == value) {
-    GC_ASSERT(!GC_is_initialized);
+    GC_ASSERT(!mctx->_is_initialized);
     value = GC_WORD_MAX;
   }
   return value;
@@ -141,7 +141,7 @@ GC_set_pointer_shift(unsigned value)
 {
 #ifdef DYNAMIC_POINTER_MASK
   GC_ASSERT(value < CPP_WORDSZ);
-  GC_pointer_shift = (unsigned char)value;
+  mctx->_pointer_shift = (unsigned char)value;
 #else
   if (value
 #  ifdef POINTER_SHIFT
@@ -157,7 +157,7 @@ GC_API unsigned GC_CALL
 GC_get_pointer_shift(void)
 {
 #ifdef DYNAMIC_POINTER_MASK
-  return GC_pointer_shift;
+  return mctx->_pointer_shift;
 #elif defined(POINTER_SHIFT)
   GC_STATIC_ASSERT((unsigned)(POINTER_SHIFT) < CPP_WORDSZ);
   return POINTER_SHIFT;
@@ -169,7 +169,7 @@ GC_get_pointer_shift(void)
 GC_INNER GC_bool
 GC_collection_in_progress(struct mgc_arena *mctx)
 {
-  return GC_mark_state != MS_NONE;
+  return mctx->_mark_state != MS_NONE;
 }
 
 GC_INNER void
@@ -287,26 +287,26 @@ GC_INNER void
 GC_clear_marks(struct mgc_arena *mctx)
 {
   /* The initialization is needed for `GC_push_roots()`. */
-  GC_ASSERT(GC_is_initialized);
+  GC_ASSERT(mctx->_is_initialized);
 
   GC_apply_to_all_blocks_ctx(mctx, clear_marks_for_block, NULL);
-  GC_objects_are_marked = FALSE;
-  GC_mark_state = MS_INVALID;
-  GC_scan_ptr = NULL;
+  mctx->_objects_are_marked = FALSE;
+  mctx->_mark_state = MS_INVALID;
+  mctx->_scan_ptr = NULL;
 }
 
 GC_INNER void
 GC_initiate_gc(struct mgc_arena *mctx)
 {
   GC_ASSERT(I_HOLD_LOCK());
-  GC_ASSERT(GC_is_initialized);
-  if (GC_mark_state == MS_NONE) {
-    GC_mark_state = MS_PUSH_RESCUERS;
+  GC_ASSERT(mctx->_is_initialized);
+  if (mctx->_mark_state == MS_NONE) {
+    mctx->_mark_state = MS_PUSH_RESCUERS;
   } else {
     /* This is really a full collection, and mark bits are invalid. */
-    GC_ASSERT(GC_mark_state == MS_INVALID);
+    GC_ASSERT(mctx->_mark_state == MS_INVALID);
   }
-  GC_scan_ptr = NULL;
+  mctx->_scan_ptr = NULL;
 }
 
 
@@ -320,14 +320,14 @@ static void alloc_mark_stack(struct mgc_arena *mctx, size_t);
 static void
 push_roots_and_advance(struct mgc_arena *mctx, GC_bool push_all, ptr_t cold_gc_frame)
 {
-  if (GC_scan_ptr != NULL) {
+  if (mctx->_scan_ptr != NULL) {
     /* Not ready to push. */
     return;
   }
   GC_push_roots(mctx, push_all, cold_gc_frame);
-  GC_objects_are_marked = TRUE;
-  if (GC_mark_state != MS_INVALID)
-    GC_mark_state = MS_ROOTS_PUSHED;
+  mctx->_objects_are_marked = TRUE;
+  if (mctx->_mark_state != MS_INVALID)
+    mctx->_mark_state = MS_ROOTS_PUSHED;
 }
 
 STATIC GC_on_mark_stack_empty_proc GC_on_mark_stack_empty = 0;
@@ -365,91 +365,91 @@ GC_mark_some(struct mgc_arena *mctx, ptr_t cold_gc_frame)
 #endif
 {
   GC_ASSERT(I_HOLD_LOCK());
-  switch (GC_mark_state) {
+  switch (mctx->_mark_state) {
   case MS_NONE:
     return TRUE;
 
   case MS_PUSH_RESCUERS:
-    if (ADDR_GE((ptr_t)GC_mark_stack_top,
-                (ptr_t)(GC_mark_stack_limit - INITIAL_MARK_STACK_SIZE / 2))) {
+    if (ADDR_GE((ptr_t)mctx->_mark_stack_top,
+                (ptr_t)(mctx->_mark_stack_limit - INITIAL_MARK_STACK_SIZE / 2))) {
       /*
        * Go ahead and mark, even though that might cause us to see more
        * marked dirty objects later on.  Avoid this in the future.
        */
-      GC_mark_stack_too_small = TRUE;
+      mctx->_mark_stack_too_small = TRUE;
       MARK_FROM_MARK_STACK();
     } else {
-      GC_scan_ptr = GC_push_next_marked_dirty(GC_scan_ptr);
+      mctx->_scan_ptr = GC_push_next_marked_dirty(mctx->_scan_ptr);
       push_roots_and_advance(mctx, FALSE, cold_gc_frame);
     }
-    GC_ASSERT(GC_mark_state == MS_PUSH_RESCUERS
-              || GC_mark_state == MS_ROOTS_PUSHED
-              || GC_mark_state == MS_INVALID);
+    GC_ASSERT(mctx->_mark_state == MS_PUSH_RESCUERS
+              || mctx->_mark_state == MS_ROOTS_PUSHED
+              || mctx->_mark_state == MS_INVALID);
     break;
 
   case MS_PUSH_UNCOLLECTABLE:
-    if (ADDR_GE((ptr_t)GC_mark_stack_top,
-                (ptr_t)(GC_mark_stack + GC_mark_stack_size / 4))) {
+    if (ADDR_GE((ptr_t)mctx->_mark_stack_top,
+                (ptr_t)(mctx->_mark_stack + mctx->_mark_stack_size / 4))) {
       MARK_FROM_MARK_STACK();
     } else {
-      GC_scan_ptr = GC_push_next_marked_uncollectable(mctx, GC_scan_ptr);
+      mctx->_scan_ptr = GC_push_next_marked_uncollectable(mctx, mctx->_scan_ptr);
       push_roots_and_advance(mctx, TRUE, cold_gc_frame);
     }
-    GC_ASSERT(GC_mark_state == MS_PUSH_UNCOLLECTABLE
-              || GC_mark_state == MS_ROOTS_PUSHED
-              || GC_mark_state == MS_INVALID);
+    GC_ASSERT(mctx->_mark_state == MS_PUSH_UNCOLLECTABLE
+              || mctx->_mark_state == MS_ROOTS_PUSHED
+              || mctx->_mark_state == MS_INVALID);
     break;
 
   case MS_ROOTS_PUSHED:
-    if (ADDR_GE((ptr_t)GC_mark_stack_top, (ptr_t)GC_mark_stack)) {
+    if (ADDR_GE((ptr_t)mctx->_mark_stack_top, (ptr_t)mctx->_mark_stack)) {
       MARK_FROM_MARK_STACK();
     } else {
       GC_on_mark_stack_empty_proc on_ms_empty = GC_on_mark_stack_empty;
 
       if (on_ms_empty != 0) {
-        GC_mark_stack_top
-            = on_ms_empty(GC_mark_stack_top, GC_mark_stack_limit);
+        mctx->_mark_stack_top
+            = on_ms_empty(mctx->_mark_stack_top, mctx->_mark_stack_limit);
         /* If we pushed new items, we need to continue processing. */
-        if (ADDR_GE((ptr_t)GC_mark_stack_top, (ptr_t)GC_mark_stack))
+        if (ADDR_GE((ptr_t)mctx->_mark_stack_top, (ptr_t)mctx->_mark_stack))
           break;
       }
-      if (GC_mark_stack_too_small) {
-        alloc_mark_stack(mctx, 2 * GC_mark_stack_size);
+      if (mctx->_mark_stack_too_small) {
+        alloc_mark_stack(mctx, 2 * mctx->_mark_stack_size);
       }
-      GC_mark_state = MS_NONE;
+      mctx->_mark_state = MS_NONE;
       return TRUE;
     }
-    GC_ASSERT(GC_mark_state == MS_ROOTS_PUSHED || GC_mark_state == MS_INVALID);
+    GC_ASSERT(mctx->_mark_state == MS_ROOTS_PUSHED || mctx->_mark_state == MS_INVALID);
     break;
 
   case MS_INVALID:
   case MS_PARTIALLY_INVALID:
-    if (!GC_objects_are_marked) {
-      GC_mark_state = MS_PUSH_UNCOLLECTABLE;
+    if (!mctx->_objects_are_marked) {
+      mctx->_mark_state = MS_PUSH_UNCOLLECTABLE;
       break;
     }
-    if (ADDR_GE((ptr_t)GC_mark_stack_top, (ptr_t)GC_mark_stack)) {
+    if (ADDR_GE((ptr_t)mctx->_mark_stack_top, (ptr_t)mctx->_mark_stack)) {
       MARK_FROM_MARK_STACK();
-      GC_ASSERT(GC_mark_state == MS_PARTIALLY_INVALID
-                || GC_mark_state == MS_INVALID);
+      GC_ASSERT(mctx->_mark_state == MS_PARTIALLY_INVALID
+                || mctx->_mark_state == MS_INVALID);
       break;
     }
-    if (NULL == GC_scan_ptr && GC_mark_state == MS_INVALID) {
+    if (NULL == mctx->_scan_ptr && mctx->_mark_state == MS_INVALID) {
       /*
        * About to start a heap scan for marked objects.
        * Mark stack is empty.  OK to reallocate.
        */
-      if (GC_mark_stack_too_small) {
-        alloc_mark_stack(mctx, 2 * GC_mark_stack_size);
+      if (mctx->_mark_stack_too_small) {
+        alloc_mark_stack(mctx, 2 * mctx->_mark_stack_size);
       }
-      GC_mark_state = MS_PARTIALLY_INVALID;
+      mctx->_mark_state = MS_PARTIALLY_INVALID;
     }
-    GC_scan_ptr = GC_push_next_marked(mctx, GC_scan_ptr);
-    if (GC_mark_state == MS_PARTIALLY_INVALID)
+    mctx->_scan_ptr = GC_push_next_marked(mctx, mctx->_scan_ptr);
+    if (mctx->_mark_state == MS_PARTIALLY_INVALID)
       push_roots_and_advance(mctx, TRUE, cold_gc_frame);
-    GC_ASSERT(GC_mark_state == MS_ROOTS_PUSHED
-              || GC_mark_state == MS_PARTIALLY_INVALID
-              || GC_mark_state == MS_INVALID);
+    GC_ASSERT(mctx->_mark_state == MS_ROOTS_PUSHED
+              || mctx->_mark_state == MS_PARTIALLY_INVALID
+              || mctx->_mark_state == MS_INVALID);
     break;
 
   default:
@@ -465,7 +465,7 @@ GC_mark_some(struct mgc_arena *mctx, ptr_t cold_gc_frame)
 {
   GC_bool ret_val;
 
-  if (GC_no_dls) {
+  if (mctx->no_dls) {
     ret_val = GC_mark_some_inner(mctx, cold_gc_frame);
   } else {
     /*
@@ -529,10 +529,10 @@ handle_ex:
     static word warned_gc_no;
 
     /* Report caught `ACCESS_VIOLATION`, once per collection. */
-    if (warned_gc_no != GC_gc_no) {
+    if (warned_gc_no != mctx->gc_no) {
       GC_COND_LOG_PRINTF("Memory mapping disappeared at collection #%lu\n",
-                         (unsigned long)GC_gc_no + 1);
-      warned_gc_no = GC_gc_no;
+                         (unsigned long)mctx->gc_no + 1);
+      warned_gc_no = mctx->gc_no;
     }
   }
 #  ifdef HAS_WIN32_THREADS_DISCOVERY
@@ -543,7 +543,7 @@ handle_thr_start:
    * Rescan from the marked objects; redetermine the roots.
    */
   GC_invalidate_mark_state(mctx);
-  GC_scan_ptr = NULL;
+  mctx->_scan_ptr = NULL;
   return FALSE;
 }
 #endif /* WRAP_MARK_SOME */
@@ -551,17 +551,17 @@ handle_thr_start:
 GC_INNER void
 GC_invalidate_mark_state(struct mgc_arena *mctx)
 {
-  GC_mark_state = MS_INVALID;
-  GC_mark_stack_top = GC_mark_stack - 1;
+  mctx->_mark_state = MS_INVALID;
+  mctx->_mark_stack_top = mctx->_mark_stack - 1;
 }
 
 STATIC mse *
 GC_signal_mark_stack_overflow(struct mgc_arena *mctx, mse *msp)
 {
-  GC_mark_state = MS_INVALID;
-  GC_mark_stack_too_small = TRUE;
+  mctx->_mark_state = MS_INVALID;
+  mctx->_mark_stack_too_small = TRUE;
   GC_COND_LOG_PRINTF("Mark stack overflow; current size: %lu entries\n",
-                     (unsigned long)GC_mark_stack_size);
+                     (unsigned long)mctx->_mark_stack_size);
   return msp - GC_MARK_STACK_DISCARDS;
 }
 
@@ -574,13 +574,13 @@ GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
   ptr_t current_p;    /*< pointer to the current candidate pointer */
   ptr_t q;            /*< the candidate pointer itself */
   ptr_t limit = NULL; /*< the limit (incl.) of the current candidate range */
-  ptr_t greatest_ha = (ptr_t)GC_greatest_plausible_heap_addr;
-  ptr_t least_ha = (ptr_t)GC_least_plausible_heap_addr;
+  ptr_t greatest_ha = (ptr_t)mctx->greatest_plausible_heap_addr;
+  ptr_t least_ha = (ptr_t)mctx->least_plausible_heap_addr;
   DECLARE_HDR_CACHE;
 
 #define SPLIT_RANGE_PTRS 128 /*< must be power of 2 */
 
-  GC_objects_are_marked = TRUE;
+  mctx->_objects_are_marked = TRUE;
   INIT_HDR_CACHE;
 #if defined(OS2) || CPP_PTRSZ > CPP_WORDSZ
   /* OS/2: avoid the tweaked variant to circumvent a compiler problem. */
@@ -612,19 +612,19 @@ GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
          */
 
         /* Either it is a heap object or a region outside the heap. */
-        GC_ASSERT(descr < GC_greatest_real_heap_addr - GC_least_real_heap_addr
-                  || GC_least_real_heap_addr + sizeof(ptr_t)
+        GC_ASSERT(descr < mctx->_greatest_real_heap_addr - mctx->_least_real_heap_addr
+                  || mctx->_least_real_heap_addr + sizeof(ptr_t)
                          >= ADDR(current_p) + descr
-                  || ADDR(current_p) >= GC_greatest_real_heap_addr);
+                  || ADDR(current_p) >= mctx->_greatest_real_heap_addr);
         limit = current_p + PTRS_TO_BYTES(SPLIT_RANGE_PTRS - 1);
         mark_stack_top->mse_start = limit;
         mark_stack_top->mse_descr
             = descr - PTRS_TO_BYTES(SPLIT_RANGE_PTRS - 1);
 #ifdef ENABLE_TRACE
-        if (ADDR_INSIDE(GC_trace_ptr, current_p, current_p + descr)) {
+        if (ADDR_INSIDE(mctx->_trace_ptr, current_p, current_p + descr)) {
           GC_log_printf(
               "GC #%lu: large section; start %p, len %lu, splitting at %p\n",
-              (unsigned long)GC_gc_no, (void *)current_p, (unsigned long)descr,
+              (unsigned long)mctx->gc_no, (void *)current_p, (unsigned long)descr,
               (void *)limit);
         }
 #endif
@@ -637,10 +637,10 @@ GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
       case GC_DS_BITMAP:
         mark_stack_top--;
 #ifdef ENABLE_TRACE
-        if (ADDR_INSIDE(GC_trace_ptr, current_p,
+        if (ADDR_INSIDE(mctx->_trace_ptr, current_p,
                         current_p + PTRS_TO_BYTES(BITMAP_BITS))) {
           GC_log_printf("GC #%lu: tracing from %p bitmap descr 0x%lx\n",
-                        (unsigned long)GC_gc_no, (void *)current_p,
+                        (unsigned long)mctx->gc_no, (void *)current_p,
                         (unsigned long)descr);
         }
 #endif
@@ -655,9 +655,9 @@ GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
           if (ADDR_LT(least_ha, q) && ADDR_LT(q, greatest_ha)) {
             PREFETCH(q);
 #ifdef ENABLE_TRACE
-            if (GC_trace_ptr == current_p) {
+            if (mctx->_trace_ptr == current_p) {
               GC_log_printf("GC #%lu: considering(3) %p -> %p\n",
-                            (unsigned long)GC_gc_no, (void *)current_p,
+                            (unsigned long)mctx->gc_no, (void *)current_p,
                             (void *)q);
             }
 #endif
@@ -668,12 +668,12 @@ GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
       case GC_DS_PROC:
         mark_stack_top--;
 #ifdef ENABLE_TRACE
-        if (ADDR_GE(GC_trace_ptr, current_p)) {
+        if (ADDR_GE(mctx->_trace_ptr, current_p)) {
           const void *base = GC_base_ctx(mctx, current_p);
 
-          if (base != NULL && GC_base_ctx(mctx, GC_trace_ptr) == base) {
+          if (base != NULL && GC_base_ctx(mctx, mctx->_trace_ptr) == base) {
             GC_log_printf("GC #%lu: tracing from %p, proc descr 0x%lx\n",
-                          (unsigned long)GC_gc_no, (void *)current_p,
+                          (unsigned long)mctx->gc_no, (void *)current_p,
                           (unsigned long)descr);
           }
         }
@@ -726,9 +726,9 @@ GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
       if (descr < sizeof(ptr_t))
         continue;
 #ifdef ENABLE_TRACE
-      if (ADDR_INSIDE(GC_trace_ptr, current_p, current_p + descr)) {
+      if (ADDR_INSIDE(mctx->_trace_ptr, current_p, current_p + descr)) {
         GC_log_printf("GC #%lu: small object; start %p, len %lu\n",
-                      (unsigned long)GC_gc_no, (void *)current_p,
+                      (unsigned long)mctx->gc_no, (void *)current_p,
                       (unsigned long)descr);
       }
 #endif
@@ -832,9 +832,9 @@ GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
            */
           PREFETCH(q);
 #ifdef ENABLE_TRACE
-          if (GC_trace_ptr == current_p) {
+          if (mctx->_trace_ptr == current_p) {
             GC_log_printf("GC #%lu: considering(1) %p -> %p\n",
-                          (unsigned long)GC_gc_no, (void *)current_p,
+                          (unsigned long)mctx->gc_no, (void *)current_p,
                           (void *)q);
           }
 #endif
@@ -848,9 +848,9 @@ GC_mark_from(struct mgc_arena *mctx, mse *mark_stack_top, const mse *mark_stack,
        * We already know that it passes the preliminary pointer validity test.
        */
 #  ifdef ENABLE_TRACE
-      if (GC_trace_ptr == current_p) {
+      if (mctx->_trace_ptr == current_p) {
         GC_log_printf("GC #%lu: considering(2) %p -> %p\n",
-                      (unsigned long)GC_gc_no, (void *)current_p,
+                      (unsigned long)mctx->gc_no, (void *)current_p,
                       (void *)deferred);
       }
 #  endif
@@ -875,20 +875,20 @@ alloc_mark_stack(struct mgc_arena *mctx, size_t n)
   GC_ASSERT(I_HOLD_LOCK());
   new_stack = (mse *)GC_scratch_alloc(mctx, n * sizeof(struct GC_ms_entry));
 
-  GC_mark_stack_too_small = FALSE;
-  if (GC_mark_stack != NULL) {
+  mctx->_mark_stack_too_small = FALSE;
+  if (mctx->_mark_stack != NULL) {
     if (new_stack != NULL) {
       {
         /* Recycle old space. */
         GC_scratch_recycle_inner(mctx, 
-            GC_mark_stack, GC_mark_stack_size * sizeof(struct GC_ms_entry));
+            mctx->_mark_stack, mctx->_mark_stack_size * sizeof(struct GC_ms_entry));
       }
-      GC_mark_stack = new_stack;
-      GC_mark_stack_size = n;
+      mctx->_mark_stack = new_stack;
+      mctx->_mark_stack_size = n;
       /* FIXME: Do we need some way to reset `GC_mark_stack_size`? */
-      GC_mark_stack_limit = new_stack + n;
+      mctx->_mark_stack_limit = new_stack + n;
       GC_COND_LOG_PRINTF("Grew mark stack to %lu frames\n",
-                         (unsigned long)GC_mark_stack_size);
+                         (unsigned long)mctx->_mark_stack_size);
     } else {
       WARN("Failed to grow mark stack to %" WARN_PRIuPTR " frames\n", n);
     }
@@ -896,11 +896,11 @@ alloc_mark_stack(struct mgc_arena *mctx, size_t n)
     GC_err_printf("No space for mark stack\n");
     EXIT();
   } else {
-    GC_mark_stack = new_stack;
-    GC_mark_stack_size = n;
-    GC_mark_stack_limit = new_stack + n;
+    mctx->_mark_stack = new_stack;
+    mctx->_mark_stack_size = n;
+    mctx->_mark_stack_limit = new_stack + n;
   }
-  GC_mark_stack_top = GC_mark_stack - 1;
+  mctx->_mark_stack_top = mctx->_mark_stack - 1;
 }
 
 GC_INNER void
@@ -912,8 +912,8 @@ GC_mark_init(struct mgc_arena *mctx)
 GC_INNER void
 GC_push_all_ctx(struct mgc_arena *mctx, void *bottom, void *top)
 {
-  GC_mark_stack_top
-      = GC_ms_push_all_ctx(mctx, bottom, top, GC_mark_stack_top, GC_mark_stack_limit);
+  mctx->_mark_stack_top
+      = GC_ms_push_all_ctx(mctx, bottom, top, mctx->_mark_stack_top, mctx->_mark_stack_limit);
 }
 
 GC_INNER struct GC_ms_entry *
@@ -949,8 +949,8 @@ GC_ms_push_obj_descr_ctx(struct mgc_arena *mctx, void *obj, GC_word descr, struc
 GC_INNER void
 GC_push_obj_descr_ctx(struct mgc_arena *mctx, void *obj, GC_word descr)
 {
-  GC_mark_stack_top = GC_ms_push_obj_descr_ctx(mctx, obj, descr, GC_mark_stack_top,
-                                           GC_mark_stack_limit);
+  mctx->_mark_stack_top = GC_ms_push_obj_descr_ctx(mctx, obj, descr, mctx->_mark_stack_top,
+                                           mctx->_mark_stack_limit);
 }
 
 GC_INNER void
@@ -1021,8 +1021,8 @@ GC_mark_and_push_stack(struct mgc_arena *mctx, ptr_t p)
     GC_ADD_TO_BLACK_LIST_NORMAL(p, source);
     return;
   }
-  GC_mark_stack_top = GC_ms_push_contents_hdr(mctx, 
-      r, hhdr, GC_mark_stack_top, GC_mark_stack_limit, source, FALSE);
+  mctx->_mark_stack_top = GC_ms_push_contents_hdr(mctx, 
+      r, hhdr, mctx->_mark_stack_top, mctx->_mark_stack_limit, source, FALSE);
   /*
    * We silently ignore pointers to near the end of a block, which is
    * very mildly suboptimal.
@@ -1047,17 +1047,17 @@ struct trace_entry {
 void
 GC_add_trace_entry(struct mgc_arena *mctx, const char *caller_fn_name, ptr_t arg1, ptr_t arg2)
 {
-  size_t i = GC_trace_buf_pos;
+  size_t i = mctx->_trace_buf_pos;
 
   GC_trace_buf[i].caller_fn_name = caller_fn_name;
-  GC_trace_buf[i].gc_no = GC_gc_no;
-  GC_trace_buf[i].bytes_allocd = GC_bytes_allocd;
+  GC_trace_buf[i].gc_no = mctx->gc_no;
+  GC_trace_buf[i].bytes_allocd = mctx->_bytes_allocd;
   GC_trace_buf[i].arg1 = GC_HIDE_POINTER(arg1);
   GC_trace_buf[i].arg2 = GC_HIDE_POINTER(arg2);
   i++;
   if (i >= TRACE_ENTRIES)
     i = 0;
-  GC_trace_buf_pos = i;
+  mctx->_trace_buf_pos = i;
 }
 
 GC_API void GC_CALL
@@ -1065,7 +1065,7 @@ GC_print_trace_inner(GC_word gc_no)
 {
   size_t i;
 
-  for (i = GC_trace_buf_pos;; i--) {
+  for (i = mctx->_trace_buf_pos;; i--) {
     struct trace_entry *p;
 
     if (0 == i)
@@ -1081,7 +1081,7 @@ GC_print_trace_inner(GC_word gc_no)
     GC_printf("Trace:%s (gc:%lu, bytes:%lu) %p, %p\n", p->caller_fn_name,
               (unsigned long)p->gc_no, (unsigned long)p->bytes_allocd,
               GC_REVEAL_POINTER(p->arg1), GC_REVEAL_POINTER(p->arg2));
-    if (i == GC_trace_buf_pos + 1)
+    if (i == mctx->_trace_buf_pos + 1)
       break;
   }
   GC_printf("Trace incomplete\n");
@@ -1102,13 +1102,6 @@ GC_push_all_eager_ctx(struct mgc_arena *mctx, void *bottom, void *top)
 {
   REGISTER ptr_t current_p;
   REGISTER word lim_addr;
-  REGISTER ptr_t greatest_ha = (ptr_t)GC_greatest_plausible_heap_addr;
-  REGISTER ptr_t least_ha = (ptr_t)GC_least_plausible_heap_addr;
-/* minigc: suspend the arena redirection for the local-cache trick. */
-#undef GC_greatest_plausible_heap_addr
-#undef GC_least_plausible_heap_addr
-#define GC_greatest_plausible_heap_addr greatest_ha
-#define GC_least_plausible_heap_addr least_ha
 
   if (NULL == top)
     return;
@@ -1129,11 +1122,6 @@ GC_push_all_eager_ctx(struct mgc_arena *mctx, void *bottom, void *top)
     LOAD_PTR_OR_CONTINUE(q, current_p);
     GC_PUSH_ONE_STACK(q, current_p);
   }
-#undef GC_greatest_plausible_heap_addr
-#undef GC_least_plausible_heap_addr
-/* minigc: re-establish the arena redirection (gc_arena.h). */
-#define GC_greatest_plausible_heap_addr (mctx->greatest_plausible_heap_addr)
-#define GC_least_plausible_heap_addr (mctx->least_plausible_heap_addr)
 }
 
 #if !defined(NEED_FIXUP_POINTER) && !defined(NO_ALL_INTERIOR_POINTERS) && (!defined(STACK_NOT_SCANNED) || defined(IA64) || defined(THREADS) || (defined(EMSCRIPTEN) && defined(EMSCRIPTEN_ASYNCIFY)))
@@ -1142,8 +1130,8 @@ GC_push_all_stack(struct mgc_arena *mctx, void *bottom, void *top)
 {
   GC_ASSERT(I_HOLD_LOCK());
   if (GC_all_interior_pointers
-      && ADDR_LT((ptr_t)GC_mark_stack_top,
-                 (ptr_t)(GC_mark_stack_limit - INITIAL_MARK_STACK_SIZE / 8))) {
+      && ADDR_LT((ptr_t)mctx->_mark_stack_top,
+                 (ptr_t)(mctx->_mark_stack_limit - INITIAL_MARK_STACK_SIZE / 8))) {
     GC_push_all_ctx(mctx, bottom, top);
   } else {
     GC_push_all_eager_ctx(mctx, bottom, top);
@@ -1155,11 +1143,11 @@ GC_push_all_stack(struct mgc_arena *mctx, void *bottom, void *top)
 #if !defined(SMALL_CONFIG) && !defined(USE_MARK_BYTES) && !defined(MARK_BIT_PER_OBJ) && GC_GRANULE_PTRS <= 4
 #  define USE_PUSH_MARKED_ACCELERATORS
 #  if GC_GRANULE_PTRS == 1
-#    define PUSH_GRANULE(q) do { ptr_t q_contents = (q)[0]; GC_PUSH_ONE_HEAP(q_contents, q, GC_mark_stack_top); } while (0)
+#    define PUSH_GRANULE(q) do { ptr_t q_contents = (q)[0]; GC_PUSH_ONE_HEAP(q_contents, q, mctx->_mark_stack_top); } while (0)
 #  elif GC_GRANULE_PTRS == 2
-#    define PUSH_GRANULE(q) do { ptr_t q_contents = (q)[0]; GC_PUSH_ONE_HEAP(q_contents, q, GC_mark_stack_top); q_contents = (q)[1]; GC_PUSH_ONE_HEAP(q_contents, (q) + 1, GC_mark_stack_top); } while (0)
+#    define PUSH_GRANULE(q) do { ptr_t q_contents = (q)[0]; GC_PUSH_ONE_HEAP(q_contents, q, mctx->_mark_stack_top); q_contents = (q)[1]; GC_PUSH_ONE_HEAP(q_contents, (q) + 1, mctx->_mark_stack_top); } while (0)
 #  else
-#    define PUSH_GRANULE(q) do { ptr_t q_contents = (q)[0]; GC_PUSH_ONE_HEAP(q_contents, q, GC_mark_stack_top); q_contents = (q)[1]; GC_PUSH_ONE_HEAP(q_contents, (q) + 1, GC_mark_stack_top); q_contents = (q)[2]; GC_PUSH_ONE_HEAP(q_contents, (q) + 2, GC_mark_stack_top); q_contents = (q)[3]; GC_PUSH_ONE_HEAP(q_contents, (q) + 3, GC_mark_stack_top); } while (0)
+#    define PUSH_GRANULE(q) do { ptr_t q_contents = (q)[0]; GC_PUSH_ONE_HEAP(q_contents, q, mctx->_mark_stack_top); q_contents = (q)[1]; GC_PUSH_ONE_HEAP(q_contents, (q) + 1, mctx->_mark_stack_top); q_contents = (q)[2]; GC_PUSH_ONE_HEAP(q_contents, (q) + 2, mctx->_mark_stack_top); q_contents = (q)[3]; GC_PUSH_ONE_HEAP(q_contents, (q) + 3, mctx->_mark_stack_top); } while (0)
 #  endif
 
 /*
@@ -1179,19 +1167,8 @@ GC_push_marked1(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
    * Allow registers to be used for some frequently accessed global variables.
    * Otherwise aliasing issues are likely to prevent that.
    */
-  ptr_t greatest_ha = (ptr_t)GC_greatest_plausible_heap_addr;
-  ptr_t least_ha = (ptr_t)GC_least_plausible_heap_addr;
-  mse *mark_stack_top = GC_mark_stack_top;
-  mse *mark_stack_limit = GC_mark_stack_limit;
+  mse *mark_stack_top = mctx->_mark_stack_top;
 
-#  undef GC_mark_stack_top
-#  undef GC_mark_stack_limit
-#  define GC_mark_stack_top mark_stack_top
-#  define GC_mark_stack_limit mark_stack_limit
-#  undef GC_greatest_plausible_heap_addr
-#  undef GC_least_plausible_heap_addr
-#  define GC_greatest_plausible_heap_addr greatest_ha
-#  define GC_least_plausible_heap_addr least_ha
 
   p = (ptr_t *)h->hb_body;
   plim = (ptr_t)h + HBLKSIZE;
@@ -1209,16 +1186,7 @@ GC_push_marked1(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
     p += CPP_WORDSZ * GC_GRANULE_PTRS;
   }
 
-#  undef GC_greatest_plausible_heap_addr
-#  undef GC_least_plausible_heap_addr
-/* minigc: re-establish the arena redirection (gc_arena.h). */
-#  define GC_greatest_plausible_heap_addr (mctx->greatest_plausible_heap_addr)
-#  define GC_least_plausible_heap_addr (mctx->least_plausible_heap_addr)
-#  undef GC_mark_stack_top
-#  undef GC_mark_stack_limit
-#  define GC_mark_stack_limit GC_arrays._mark_stack_limit
-#  define GC_mark_stack_top GC_arrays._mark_stack_top
-  GC_mark_stack_top = mark_stack_top;
+  mctx->_mark_stack_top = mark_stack_top;
 }
 
 #  ifndef UNALIGNED_PTRS
@@ -1234,19 +1202,8 @@ GC_push_marked2(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
       = (word *)CAST_AWAY_VOLATILE_PVOID(hhdr->hb_marks);
   ptr_t *p;
   ptr_t plim;
-  ptr_t greatest_ha = (ptr_t)GC_greatest_plausible_heap_addr;
-  ptr_t least_ha = (ptr_t)GC_least_plausible_heap_addr;
-  mse *mark_stack_top = GC_mark_stack_top;
-  mse *mark_stack_limit = GC_mark_stack_limit;
+  mse *mark_stack_top = mctx->_mark_stack_top;
 
-#    undef GC_mark_stack_top
-#    undef GC_mark_stack_limit
-#    define GC_mark_stack_top mark_stack_top
-#    define GC_mark_stack_limit mark_stack_limit
-#    undef GC_greatest_plausible_heap_addr
-#    undef GC_least_plausible_heap_addr
-#    define GC_greatest_plausible_heap_addr greatest_ha
-#    define GC_least_plausible_heap_addr least_ha
 
   p = (ptr_t *)h->hb_body;
   plim = (ptr_t)h + HBLKSIZE;
@@ -1266,16 +1223,7 @@ GC_push_marked2(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
     p += CPP_WORDSZ * GC_GRANULE_PTRS;
   }
 
-#    undef GC_greatest_plausible_heap_addr
-#    undef GC_least_plausible_heap_addr
-/* minigc: re-establish the arena redirection (gc_arena.h). */
-#    define GC_greatest_plausible_heap_addr (mctx->greatest_plausible_heap_addr)
-#    define GC_least_plausible_heap_addr (mctx->least_plausible_heap_addr)
-#    undef GC_mark_stack_top
-#    undef GC_mark_stack_limit
-#    define GC_mark_stack_limit GC_arrays._mark_stack_limit
-#    define GC_mark_stack_top GC_arrays._mark_stack_top
-  GC_mark_stack_top = mark_stack_top;
+  mctx->_mark_stack_top = mark_stack_top;
 }
 
 #    if GC_GRANULE_PTRS < 4
@@ -1293,19 +1241,8 @@ GC_push_marked4(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
       = (word *)CAST_AWAY_VOLATILE_PVOID(hhdr->hb_marks);
   ptr_t *p;
   ptr_t plim;
-  ptr_t greatest_ha = (ptr_t)GC_greatest_plausible_heap_addr;
-  ptr_t least_ha = (ptr_t)GC_least_plausible_heap_addr;
-  mse *mark_stack_top = GC_mark_stack_top;
-  mse *mark_stack_limit = GC_mark_stack_limit;
+  mse *mark_stack_top = mctx->_mark_stack_top;
 
-#      undef GC_mark_stack_top
-#      undef GC_mark_stack_limit
-#      define GC_mark_stack_top mark_stack_top
-#      define GC_mark_stack_limit mark_stack_limit
-#      undef GC_greatest_plausible_heap_addr
-#      undef GC_least_plausible_heap_addr
-#      define GC_greatest_plausible_heap_addr greatest_ha
-#      define GC_least_plausible_heap_addr least_ha
 
   p = (ptr_t *)h->hb_body;
   plim = (ptr_t)h + HBLKSIZE;
@@ -1326,16 +1263,7 @@ GC_push_marked4(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
     }
     p += CPP_WORDSZ * GC_GRANULE_PTRS;
   }
-#      undef GC_greatest_plausible_heap_addr
-#      undef GC_least_plausible_heap_addr
-/* minigc: re-establish the arena redirection (gc_arena.h). */
-#      define GC_greatest_plausible_heap_addr (mctx->greatest_plausible_heap_addr)
-#      define GC_least_plausible_heap_addr (mctx->least_plausible_heap_addr)
-#      undef GC_mark_stack_top
-#      undef GC_mark_stack_limit
-#      define GC_mark_stack_limit GC_arrays._mark_stack_limit
-#      define GC_mark_stack_top GC_arrays._mark_stack_top
-  GC_mark_stack_top = mark_stack_top;
+  mctx->_mark_stack_top = mark_stack_top;
 }
 #    endif
 #  endif
@@ -1350,7 +1278,7 @@ GC_push_marked(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
   size_t bit_no;
   ptr_t plim;
   mse *mark_stack_top;
-  mse *mark_stack_limit = GC_mark_stack_limit;
+  mse *mark_stack_limit = mctx->_mark_stack_limit;
 
   /* Some quick shortcuts: */
   if ((/* `0 |` */ GC_DS_LENGTH) == hhdr->hb_descr)
@@ -1358,7 +1286,7 @@ GC_push_marked(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
   if (GC_block_empty(mctx, hhdr))
     return; /*< nothing marked */
 
-  GC_objects_are_marked = TRUE;
+  mctx->_objects_are_marked = TRUE;
   switch (BYTES_TO_GRANULES(sz)) {
 #ifdef USE_PUSH_MARKED_ACCELERATORS
   case 1:
@@ -1380,7 +1308,7 @@ GC_push_marked(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
   default:
     plim = sz > MAXOBJBYTES ? h->hb_body
                             : CAST_THRU_UINTPTR(ptr_t, (h + 1)->hb_body) - sz;
-    mark_stack_top = GC_mark_stack_top;
+    mark_stack_top = mctx->_mark_stack_top;
     for (p = h->hb_body, bit_no = 0; ADDR_GE(plim, p);
          p += sz, bit_no += MARK_BIT_OFFSET(sz)) {
       /* Mark from fields inside the object. */
@@ -1389,7 +1317,7 @@ GC_push_marked(struct mgc_arena *mctx, struct hblk *h, const hdr *hhdr)
             = GC_ms_push_obj_hdr(mctx, p, hhdr, mark_stack_top, mark_stack_limit);
       }
     }
-    GC_mark_stack_top = mark_stack_top;
+    mctx->_mark_stack_top = mark_stack_top;
   }
 }
 
